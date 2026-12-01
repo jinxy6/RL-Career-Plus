@@ -260,7 +260,7 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
   state.trust = 72;
   const h1 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'chem-hangout', targetId: 11 }));
   assert.strictEqual(h1.ok, true, 'Ranked 2s hangout with teammate succeeds');
-  assert(h1.chemistry >= 63, 'Teammate chemistry increased by +8..14');
+  assert(h1.chemistry >= 53 && h1.chemistry <= 55, 'Teammate chemistry increased by nerfed +3..5 (50 -> ' + h1.chemistry + ')');
 
   // Second hangout same week blocked
   const h2 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'chem-hangout', targetId: 12 }));
@@ -317,7 +317,7 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
   const mateChemBefore = state.cpPlayer.chemistry['11'];
   const ans2 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'interview', tone: 'team' }));
   assert.strictEqual(ans2.ok, true, 'Team-First presser succeeds');
-  assert.strictEqual(state.cpPlayer.chemistry['11'], mateChemBefore + 2, 'Team-First presser lifts teammate chemistry +2');
+  assert.strictEqual(state.cpPlayer.chemistry['11'], mateChemBefore + 1, 'Team-First presser lifts teammate chemistry +1');
 
   // Queue another presser and test Humble tone (nerfed: +1 Trust, +1 Morale, +450 fans)
   const fx3 = { id: 903, eventId: 101, stage: 'qf', date: state.currentDate, homeId: 1, awayId: 2, homeWins: 2, awayWins: 4, winnerId: 2 };
@@ -442,14 +442,38 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
   );
   engine.transferWindow = () => ({ open: true, closesOn: '2026-10-15' });
   engine.ROSTER_MAX = 6;
-  engine.playerValue = () => 65000;
-  engine.wageFor = () => 3200;
+  engine.playerValue = (s, p) => {
+    assert(s && Array.isArray(s.players) && p && Number.isFinite(p.rating), 'playerValue called with vanilla (state, player) argument order');
+    return 65000;
+  };
+  engine.wageFor = (p, s) => {
+    assert(p && Number.isFinite(p.rating) && s && Array.isArray(s.players), 'wageFor called with vanilla (player, state) argument order');
+    return 3200;
+  };
   engine.addDays = addDays;
   const icRes = playerPlus.processIntercontinentalTransfers(engine, state, () => 0.05);
   assert(icRes && icRes.userOffer, 'Foreign-region club submits intercontinental Player Career offer');
   assert.strictEqual(icRes.userOffer.toRegion, 'NA', 'Offer comes from NA while user is in EU');
-  assert(state.careerMoves && state.careerMoves.offers.length === 1 && state.careerMoves.offers[0].intercontinental, 'Offer stored natively in state.careerMoves.offers');
-  assert(state.inbox.some((m) => m.subject.includes('Intercontinental')), 'Inbox notification created for intercontinental offer');
+  assert(state.careerMove && state.careerMove.offers.length === 1 && state.careerMove.offers[0].intercontinental, 'Offer stored natively in vanilla state.careerMove.offers');
+  const offer = state.careerMove.offers[0];
+  assert.strictEqual(offer.status, 'pending', 'Offer uses vanilla pending status so careerMoveView & answerCareerOffer accept it');
+  assert(Number.isFinite(offer.fee) && offer.fee >= 1000, 'Offer fee is a valid finite number');
+  const suitorClub = state.teams.find((t) => t.id === offer.clubId);
+  assert(suitorClub && suitorClub.budget >= offer.fee, 'Suitor club can afford offer fee (careerBuyerReady passes)');
+  const offerMail = state.inbox.find((m) => m && m.type === 'career_offer' && m.data && m.data.offerId === offer.id);
+  assert(offerMail && offerMail.actionable === true && offerMail.title.includes(suitorClub.name), 'Actionable vanilla career_offer inbox letter created');
+
+  // 7a-repair. Legacy v1.2.0 save with orphaned state.careerMoves + status:'open' & NaN fee auto-repairs on load
+  state.careerMoves = { offers: [{ ...offer, status: 'open', fee: NaN }], nextId: 5 };
+  state.careerMove = { offers: [], request: false, lastBidOn: null, nextId: 1 };
+  state.inbox = [];
+  playerPlus.ensurePlayerPlusState(engine, state);
+  assert(!state.careerMoves, 'Orphaned plural state.careerMoves migrated and cleaned up');
+  assert.strictEqual(state.careerMove.offers.length, 1, 'Migrated offer lives in vanilla singular state.careerMove.offers');
+  const repaired = state.careerMove.offers[0];
+  assert.strictEqual(repaired.status, 'pending', 'Broken v1.2.0 status:open offer repaired to pending');
+  assert(Number.isFinite(repaired.fee) && repaired.fee >= 1000 && repaired.fee <= suitorClub.budget, 'Broken NaN fee repaired');
+  assert(state.inbox.some((m) => m.type === 'career_offer' && m.actionable && m.data && m.data.offerId === repaired.id), 'Repaired offer receives actionable inbox mail');
 
   // 7b. Manager Career: Background AI-to-AI Intercontinental Transfer (EU <-> MENA)
   const mgrSt = {
@@ -479,20 +503,35 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
       { id: 304, name: 'Oski', teamId: 3, rating: 87, retired: false },
     ],
   };
+  let lastTransferSeasons = 0;
   const mgrEng = {
     isPlayerCareer: () => false,
     realMoney: () => true,
     transferWindow: () => ({ open: true }),
     ROSTER_MAX: 6,
-    playerValue: () => 50000,
+    playerValue: (s, p) => {
+      assert(s && Array.isArray(s.players) && p && Number.isFinite(p.rating), 'AI playerValue uses (state, player) order');
+      return 50000;
+    },
     wageFor: () => 2500,
     residencyBlock: () => null,
     playerById: (s, id) => s.players.find((p) => p.id === id),
     teamById: (s, id) => s.teams.find((t) => t.id === id),
+    completeTransfer: (s, p, seller, buyer, fee, seasons, wage) => {
+      lastTransferSeasons = seasons;
+      seller.playerIds = seller.playerIds.filter((id) => id !== p.id);
+      buyer.playerIds.push(p.id);
+      p.teamId = buyer.id;
+      p.wage = wage;
+      p.contractSeasons = seasons;
+      seller.budget += fee;
+      buyer.budget -= fee;
+    },
   };
   const aiRes = playerPlus.processIntercontinentalTransfers(mgrEng, mgrSt, () => 0.01);
   assert(aiRes && aiRes.aiMove, 'Manager Career executes background AI intercontinental transfer');
   assert.notStrictEqual(aiRes.aiMove.fromRegion, aiRes.aiMove.toRegion, 'AI transfer crosses regions');
+  assert(lastTransferSeasons >= 2 && lastTransferSeasons <= 4, 'AI completeTransfer receives season count (2-4), not calendar year');
   assert(mgrSt.social.posts.some((p) => p.text.includes('INTERCONTINENTAL TRANSFER')), 'ShiftRLCS announces AI intercontinental transfer on Y');
   console.log(`[PASS] 7. Intercontinental Transfers verified in BOTH modes (${icRes.userOffer.club} -> User, AI: ${aiRes.aiMove.player} ${aiRes.aiMove.fromRegion}->${aiRes.aiMove.toRegion})!`);
 }
@@ -625,6 +664,119 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
   assert.strictEqual(addonIt.translateAddonText('Hire Best ($180K)'), 'Assumi Élite ($180K)');
   assert.strictEqual(addonIt.translateAddonText('Intercontinental Transfers (EU ↔ NA ↔ MENA ↔ SAM)'), 'Trasferimenti Intercontinentali (EU ↔ NA ↔ MENA ↔ SAM)');
   console.log(`[PASS] 9. Italiano (it-IT) full localization + Career+/Staff/Pro Life UI translations verified (${Object.keys(itPack).length} base + ${Object.keys(addonIt.EXACT).length} add-on entries)!`);
+}
+
+// =========================================================================
+// 10. Real In-Match Chemistry (Layer A: Rating/Sim + Layer B: RLBot Relay + Layer C: Match Loop)
+// =========================================================================
+{
+  const path = require('path');
+  const os = require('os');
+  const { applyChemistryRelayToMatchOpts } = require('./inproc');
+
+  // 10a. Tier & OVR Delta Mapping
+  assert.strictEqual(playerPlus.chemMatchDelta(15), -2);
+  assert.strictEqual(playerPlus.chemMatchDelta(32), -1);
+  assert.strictEqual(playerPlus.chemMatchDelta(50), 0);
+  assert.strictEqual(playerPlus.chemMatchDelta(65), 1);
+  assert.strictEqual(playerPlus.chemMatchDelta(75), 2);
+  assert.strictEqual(playerPlus.chemMatchDelta(85), 3);
+  assert.strictEqual(playerPlus.chemMatchDelta(95), 4);
+  const p92 = playerPlus.describeChemPerks(92);
+  assert(p92.antiChase && p92.wingPass && p92.boostShare && p92.elitePass && p92.ovrDelta === 4, '92 chem unlocks all live AI perks +4 OVR');
+  const p55 = playerPlus.describeChemPerks(55);
+  assert(!p55.antiChase && !p55.wingPass && !p55.boostShare && p55.ovrDelta === 0, '55 chem is neutral with no relay perks');
+
+  // 10b. Layer A: Live talkBoostFor & Simulated teamStrength
+  const { state, engine } = makePlayerCareerEnv({ economy: 'real', rating: 84, wallet: 20000 });
+  engine.talkBoostFor = () => 1; // baseline +1 from team talk
+  engine.teamStrength = (st, lineup) => lineup.reduce((s, id) => s + ((engine.playerById(st, id)?.rating) || 75), 0) / Math.max(1, lineup.length);
+  delete engine.__cpPlayerWrapped;
+  playerPlus.wrapPlayerEngine(engine);
+  const pc = playerPlus.ensurePlayerPlusState(engine, state);
+  pc.chemistry['11'] = 92; // Vatira: +4 OVR
+  pc.chemistry['12'] = 30; // Atow: -1 OVR
+
+  const officialFx = { id: 500, homeId: 1, awayId: 2, bestOf: 5, homeWins: 0, awayWins: 0, played: false };
+  assert.strictEqual(engine.talkBoostFor(officialFx, 11), 1 + 4, 'High-chem teammate gets +4 live bot rating boost on top of team talk');
+  assert.strictEqual(engine.talkBoostFor(officialFx, 12), 1 - 1, 'Low-chem teammate gets -1 live bot rating penalty');
+  assert.strictEqual(engine.talkBoostFor(officialFx, 10), 1, 'User player self is not altered by teammate chemistry boost');
+  assert.strictEqual(engine.talkBoostFor(officialFx, 20), 1, 'Opponent bot NEVER receives user chemistry boost');
+
+  // Simulated teamStrength averages (+4 + -1) / 3 = +1.0 for user's 3v3 lineup, 0 for opponent
+  const baseMyAvg = [10, 11, 12].reduce((s, id) => s + engine.playerById(state, id).rating, 0) / 3;
+  const simMyStr = engine.teamStrength(state, [10, 11, 12], officialFx);
+  assert(Math.abs(simMyStr - (baseMyAvg + 1.0)) < 1e-6, `User sim teamStrength boosted by +1.0 (got ${simMyStr}, expected ${baseMyAvg + 1.0})`);
+  const simOppStr = engine.teamStrength(state, [20, 21, 22], officialFx);
+  const baseOppAvg = [20, 21, 22].reduce((s, id) => s + engine.playerById(state, id).rating, 0) / 3;
+  assert(Math.abs(simOppStr - baseOppAvg) < 1e-6, 'Opponent sim teamStrength untouched');
+
+  // 10c. Layer B: RLBot Chemistry Relay Wrapping on Match Launch
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cp_chem_test_'));
+  const origToml = path.join(tmpDir, 'nexto-test.bot.toml');
+  fs.writeFileSync(origToml, [
+    '[settings]',
+    'name = "Nexto"',
+    'loadout_file = "C:/RL/loadout.toml"',
+    'root_dir = "C:/RL/nexto"',
+    'run_command = "python bot.py --beta 1.0"',
+    'agent_id = "rlcareer/nexto-s85"',
+    'hivemind = true',
+  ].join('\n'), 'utf8');
+  const mockOpts = {
+    python: 'C:/RL/python.exe',
+    spec: {
+      cars: [
+        { type: 'human', team: 0 },
+        { type: 'rlbot', team: 0, name: 'Vatira', pid: 11, seat: 0, botToml: origToml }, // chem 92 -> WRAPPED!
+        { type: 'rlbot', team: 0, name: 'Atow',   pid: 12, seat: 1, botToml: origToml }, // chem 30 -> NOT wrapped
+        { type: 'rlbot', team: 1, name: 'zen',    pid: 20, seat: 0, botToml: origToml }, // opponent -> NOT wrapped
+      ],
+    },
+  };
+  const wrappedOpts = applyChemistryRelayToMatchOpts(mockOpts, state, null);
+  assert(wrappedOpts.__cpChemWrapped, 'Match opts wrapped for high-chem teammate');
+  assert.notStrictEqual(wrappedOpts.spec.cars[1].botToml, origToml, 'Vatira (chem 92) routed through chem_relay.py');
+  assert.strictEqual(wrappedOpts.spec.cars[2].botToml, origToml, 'Atow (chem 30) left untouched');
+  assert.strictEqual(wrappedOpts.spec.cars[3].botToml, origToml, 'Opponent zen left untouched');
+  const wrappedTomlTxt = fs.readFileSync(wrappedOpts.spec.cars[1].botToml, 'utf8');
+  assert(wrappedTomlTxt.includes('chem_relay.py'), 'Wrapped bot.toml runs chem_relay.py');
+  assert(wrappedTomlTxt.includes('loadout_file = "C:/RL/loadout.toml"'), 'Wrapped bot.toml preserves exact loadout_file');
+  assert(wrappedTomlTxt.includes('hivemind = true'), 'Wrapped bot.toml preserves hivemind flag');
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { }
+
+  // 10d. Layer C: Match-Driven Chemistry Progression + New-Club Unfamiliarity
+  const vatBefore = pc.chemistry['11'];
+  const atowBefore = pc.chemistry['12'];
+  officialFx.homeWins = 3;
+  officialFx.awayWins = 1;
+  officialFx.played = true;
+  officialFx.winnerId = 1;
+  engine.applyUserResult(state, officialFx, {
+    teamGoals: 4,
+    oppGoals: 1,
+    players: [
+      { name: 'YouPro', team: 0, me: true, goals: 2, assists: 2, saves: 1, shots: 5, score: 620 },
+      { name: 'Vatira', team: 0, me: false, goals: 1, assists: 1, saves: 2, shots: 3, score: 480 },
+      { name: 'Atow',   team: 0, me: false, goals: 1, assists: 0, saves: 0, shots: 4, score: 390 },
+    ],
+  });
+  assert(pc.chemistry['11'] > vatBefore, `Winning + assists raised Vatira chem (${vatBefore} -> ${pc.chemistry['11']})`);
+  assert(pc.chemistry['12'] > atowBefore, `Winning + assists raised Atow chem (${atowBefore} -> ${pc.chemistry['12']})`);
+  assert(pc.chemMeta.lastMatchLog && pc.chemMeta.lastMatchLog.msg.includes('Match Chemistry'), 'Post-match chemistry log recorded');
+
+  // New-club transfer realism: unfamiliar teammates start at 38 while pre-bonded pro friend keeps existing chem
+  pc.chemistry['20'] = 81; // pre-bonded with zen before joining Vitality
+  state.userTeamId = 2;
+  state.players[0].teamId = 2;
+  playerPlus.ensurePlayerPlusState(engine, state);
+  assert.strictEqual(pc.chemistry['20'], 81, 'Pre-bonded friend zen keeps 81 chemistry after joining his club');
+  assert.strictEqual(pc.chemistry['21'], 38, 'Unfamiliar new teammate ExoTiiK initializes at 38 chem on new club');
+
+  const snap = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  const zenRow = snap.chemistry.teammates.find((t) => t.id === 20);
+  assert(zenRow && zenRow.ovrDelta === 3 && zenRow.antiChase && zenRow.wingPass, 'Snapshot exposes live match OVR delta & RLBot AI perks');
+  console.log('[PASS] 10. Real In-Match Chemistry (Layer A bot/sim OVR + Layer B RLBot relay + Layer C match loop) verified!');
 }
 
 console.log('\nALL PLAYER CAREER+ TESTS PASSED!');

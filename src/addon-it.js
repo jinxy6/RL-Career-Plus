@@ -263,7 +263,7 @@
     '🔥 Feer 1v1 Showmatch': '🔥 Showmatch 1v1 Feer',
     'Featured 1v1 Cash Purse · Rival H2H · Massive Followers': 'Montepremi 1v1 · Testa a Testa Rivali · Tanti Follower',
     'Pro 2v2 Showmatch (Bo5)': 'Showmatch Pro 2v2 (Bo5)',
-    'Prize Purse + Up to +10 Duo Chemistry': 'Montepremi + Fino a +10 Intesa Coppia',
+    'Prize Purse + Up to +5 Duo Chemistry': 'Montepremi + Fino a +5 Intesa Coppia',
     '2v2 DUO': 'COPPIA 2v2',
     'YOUR 2v2 PARTNER': 'IL TUO COMPAGNO 2v2',
     'Best Chemistry Teammate': 'Compagno con più intesa',
@@ -281,6 +281,17 @@
 
     // --- Pro Life Chemistry ---
     'Squad Chemistry:': 'Intesa di Squadra:',
+    'Live AI & Sim Impact: higher chemistry sharpens teammate bots (-2 to +4 OVR) and unlocks real-time RLBot spacing, passing & boost sharing.': 'Impatto IA Live e Sim: l\'intesa migliora i bot compagni (da -2 a +4 OVR) e sblocca spaziatura, passaggi e condivisione boost RLBot in tempo reale.',
+    'RLBot Relay: 68+ Chem': 'Relay RLBot: 68+ Intesa',
+    'Anti-Chase': 'Spaziatura',
+    'Wing Pass': 'Passaggio Fascia',
+    'Elite Wing Pass': 'Passaggio Elite',
+    'Boost Share': 'Condivisione Boost',
+    'Anti-Chase & Dribble Space': 'Spaziatura e Spazio Dribbling',
+    'Wing-to-Mid Passing Assist': 'Assist Passaggi Fascia-Centro',
+    'Big Boost Pad Sharing': 'Condivisione Boost 100',
+    'Telepathic Elite Passing': 'Passaggi Telepatici Elite',
+    'Build chemistry by winning & assisting in live matches (+1–2/series), or queue Ranked 2s once a week (+3–5 Chem, +2 Morale).': 'Aumenta l\'intesa vincendo e facendo assist nei match live (+1–2/serie), oppure gioca Ranked 2v2 una volta a settimana (+3–5 Intesa, +2 Morale).',
     'Duo Synergy ACTIVE! High chemistry boosts morale floor & locker-room resilience.': 'Sinergia Coppia ATTIVA! L\'alta intesa aumenta il morale minimo e la tenuta dello spogliatoio.',
     'Hit 75+ average teammate chemistry to activate Duo Synergy.': 'Raggiungi 75+ di intesa media coi compagni per attivare la Sinergia Coppia.',
     'DUO SYNERGY ON': 'SINERGIA ATTIVA',
@@ -309,7 +320,7 @@
     'Back Your Teammates': 'Difendi i Compagni',
     '+1 Trust · +1 Morale · +450 Fans': '+1 Fiducia · +1 Morale · +450 Fan',
     'Modest Fans · +10 Rivalry Heat · -1 Trust Risk': 'Fan moderati · +10 Tensione Rivalità · Rischio -1 Fiducia',
-    '+2 Squad Chem · +2 Squad Morale · +1 Trust': '+2 Intesa Squadra · +2 Morale Squadra · +1 Fiducia',
+    '+1 Squad Chem · +2 Squad Morale · +1 Trust': '+1 Intesa Squadra · +2 Morale Squadra · +1 Fiducia',
 
     // --- Pro Life Legacy & GOAT ---
     '👑 Live RLCS GOAT Rank': '👑 Classifica GOAT RLCS Live',

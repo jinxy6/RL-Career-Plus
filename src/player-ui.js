@@ -524,7 +524,7 @@
         <!-- PRO 2v2 SHOWMATCH CARD -->
         <div class="plf-card luxury">
           <div class="plf-card-top">
-            <div style="display:flex;align-items:center;gap:8px"><span class="plf-ico">🤝</span><div><div class="plf-name">Pro 2v2 Showmatch (Bo5)</div><div style="font-size:11.5px;color:#ffd166;font-weight:800">Prize Purse + Up to +10 Duo Chemistry</div></div></div>
+            <div style="display:flex;align-items:center;gap:8px"><span class="plf-ico">🤝</span><div><div class="plf-name">Pro 2v2 Showmatch (Bo5)</div><div style="font-size:11.5px;color:#ffd166;font-weight:800">Prize Purse + Up to +5 Duo Chemistry</div></div></div>
             <span class="plf-tag lux">2v2 DUO</span>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
@@ -579,29 +579,54 @@
     const ch = d.chemistry || {};
     const mates = ch.teammates || [];
     const friends = ch.proFriends || [];
+    const avgDelta = Number(ch.avgOvrDelta || 0);
+    const deltaSign = avgDelta > 0 ? '+' : '';
+    const relayCnt = Number(ch.activeRelayCount || 0);
+    const mateTags = (m) => {
+      const tags = [];
+      const od = Number(m.ovrDelta || 0);
+      const col = od > 0 ? '#7ee787' : (od < 0 ? '#f87171' : '#9bb0c9');
+      tags.push(`<span style="font-size:10px;font-weight:900;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,.06);border:1px solid ${col}55;color:${col}">${od > 0 ? '+' : ''}${od} Match OVR</span>`);
+      if (m.antiChase) tags.push('<span style="font-size:10px;font-weight:800;padding:2px 6px;border-radius:4px;background:rgba(56,226,255,.12);border:1px solid rgba(56,226,255,.35);color:#7dd3fc">Anti-Chase</span>');
+      if (m.wingPass) tags.push(`<span style="font-size:10px;font-weight:800;padding:2px 6px;border-radius:4px;background:rgba(126,231,135,.12);border:1px solid rgba(126,231,135,.38);color:#7ee787">${m.elitePass ? 'Elite Wing Pass' : 'Wing Pass'}</span>`);
+      if (m.boostShare) tags.push('<span style="font-size:10px;font-weight:800;padding:2px 6px;border-radius:4px;background:rgba(255,209,102,.14);border:1px solid rgba(255,209,102,.4);color:#ffd166">Boost Share</span>');
+      return tags.join(' ');
+    };
     return `
-      <div class="plf-card" style="flex-direction:row;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:13px 16px">
-        <div>
-          <div style="font-size:15px;font-weight:900;color:#fff">Squad Chemistry: <span style="color:${ch.duoSynergy ? '#7ee787' : '#38e2ff'}">${ch.avgTeamChem || 55} / 100</span></div>
-          <div style="font-size:11.5px;color:#9bb0c9;margin-top:2px">${ch.duoSynergy ? 'Duo Synergy ACTIVE! High chemistry boosts morale floor & locker-room resilience.' : 'Hit 75+ average teammate chemistry to activate Duo Synergy.'}</div>
+      <div class="plf-card" style="gap:10px;padding:13px 16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+          <div>
+            <div style="font-size:15px;font-weight:900;color:#fff">Squad Chemistry: <span style="color:${ch.duoSynergy ? '#7ee787' : '#38e2ff'}">${ch.avgTeamChem || 55} / 100</span> <span style="font-size:12px;color:${avgDelta > 0 ? '#7ee787' : (avgDelta < 0 ? '#f87171' : '#9bb0c9')}">(${deltaSign}${avgDelta} Match OVR)</span></div>
+            <div style="font-size:11.5px;color:#9bb0c9;margin-top:2px">Live AI &amp; Sim Impact: higher chemistry sharpens teammate bots (-2 to +4 OVR) and unlocks real-time RLBot spacing, passing &amp; boost sharing.</div>
+          </div>
+          <div class="plf-btn-row">
+            <span class="plf-pill ${relayCnt > 0 ? 'green' : ''}">${relayCnt > 0 ? `RLBot AI Relay ON (${relayCnt})` : 'RLBot Relay: 68+ Chem'}</span>
+            <span class="plf-pill ${ch.duoSynergy ? 'green' : ''}">${ch.duoSynergy ? 'DUO SYNERGY ON' : 'Target: 75+ Chem'}</span>
+            <span class="plf-pill ${ch.hangoutReady ? 'green' : 'gold'}">${ch.hangoutReady ? 'Weekly 2s Hangout Ready' : 'Hangout Used This Week'}</span>
+          </div>
         </div>
-        <div class="plf-btn-row">
-          <span class="plf-pill ${ch.duoSynergy ? 'green' : ''}">${ch.duoSynergy ? 'DUO SYNERGY ON' : 'Target: 75+ Chem'}</span>
-          <span class="plf-pill ${ch.hangoutReady ? 'green' : 'gold'}">${ch.hangoutReady ? 'Weekly 2s Hangout Ready' : 'Hangout Used This Week'}</span>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.07);font-size:11px;color:#b8cbe0">
+          <span style="padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.04)"><b style="color:#fff">60–100:</b> +1 to +4 Live Bot &amp; Sim OVR</span>
+          <span style="padding:3px 8px;border-radius:6px;background:rgba(56,226,255,.08)"><b style="color:#7dd3fc">68+:</b> Anti-Chase &amp; Dribble Space</span>
+          <span style="padding:3px 8px;border-radius:6px;background:rgba(126,231,135,.08)"><b style="color:#7ee787">78+:</b> Wing-to-Mid Passing Assist</span>
+          <span style="padding:3px 8px;border-radius:6px;background:rgba(255,209,102,.08)"><b style="color:#ffd166">85+:</b> Big Boost Pad Sharing</span>
+          <span style="padding:3px 8px;border-radius:6px;background:rgba(168,85,247,.1)"><b style="color:#d8b4fe">90+:</b> Telepathic Elite Passing</span>
         </div>
+        ${ch.lastMatchLog && ch.lastMatchLog.msg ? `<div style="font-size:11.5px;color:#7ee787;background:rgba(126,231,135,.07);border:1px solid rgba(126,231,135,.22);border-radius:8px;padding:6px 10px">⚡ ${esc(ch.lastMatchLog.msg)}</div>` : ''}
       </div>
       <div class="plf-grid-2">
         <div class="plf-card">
           <div class="plf-name">Current Teammates</div>
-          <div class="plf-desc" style="flex:none">Queue Ranked 2s once a week for +8–14 Chemistry and +3 Morale for both of you.</div>
+          <div class="plf-desc" style="flex:none">Build chemistry by winning &amp; assisting in live matches (+1–2/series), or queue Ranked 2s once a week (+3–5 Chem, +2 Morale).</div>
           <div class="plf-list">
             ${mates.length ? mates.map((m) => `
-              <div class="plf-row">
-                <div>
-                  <div style="font-weight:800;color:#fff">${esc(m.name)} <span style="color:#38e2ff;font-size:11px">${m.rating} OVR</span></div>
+              <div class="plf-row" style="align-items:flex-start">
+                <div style="display:flex;flex-direction:column;gap:4px">
+                  <div style="font-weight:800;color:#fff">${esc(m.name)} <span style="color:#38e2ff;font-size:11px">${m.rating} OVR</span> <span style="color:#9bb0c9;font-size:10.5px;font-weight:700">&middot; ${esc(m.tier || 'Neutral')}</span></div>
                   <div style="font-size:11px;color:#8fa8c2">Morale ${m.morale} &middot; Chem ${m.chemistry}/100</div>
+                  <div style="display:flex;flex-wrap:wrap;gap:4px">${mateTags(m)}</div>
                 </div>
-                <div style="display:flex;align-items:center;gap:10px">
+                <div style="display:flex;align-items:center;gap:10px;flex-shrink:0">
                   <div class="plf-bar-wrap"><div class="plf-bar" style="width:${m.chemistry}%"></div></div>
                   <button type="button" class="plf-btn" data-plf-hangout="${m.id}" ${ch.hangoutReady ? '' : 'disabled'}>Queue 2s</button>
                 </div>

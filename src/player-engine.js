@@ -349,8 +349,11 @@ function pushSocialPost(engine, state, opts) {
   return post;
 }
 
+let _activePCState = null;
+
 function ensurePlayerPlusState(engine, state) {
   if (!isPC(engine, state)) return null;
+  _activePCState = state;
   if (!state.cpPlayer || typeof state.cpPlayer !== 'object') {
     state.cpPlayer = {};
   }
@@ -392,6 +395,7 @@ function ensurePlayerPlusState(engine, state) {
   if (pc.liveMatch === undefined) pc.liveMatch = null;
 
   syncLegacyPassive(engine, state, pc);
+  repairIntercontinentalOffers(engine, state);
   return pc;
 }
 
@@ -484,10 +488,11 @@ function syncLegacyPassive(engine, state, pc) {
       }
     }
 
+    const defaultMateChem = pc.legacy.clubs.length >= 2 ? 38 : 50;
     const mates = (state.players || []).filter((p) => p && !p.retired && p.teamId === state.userTeamId && p.id !== me.id);
     for (const m of mates) {
       const k = String(m.id);
-      if (pc.chemistry[k] == null) pc.chemistry[k] = 55;
+      if (pc.chemistry[k] == null) pc.chemistry[k] = defaultMateChem;
     }
   }
 
@@ -540,10 +545,12 @@ function applyWeeklyPassiveTick(engine, state) {
   const mates = (state.players || []).filter((p) => p && !p.retired && p.teamId === state.userTeamId && (!me || p.id !== me.id));
   for (const m of mates) {
     const k = String(m.id);
-    pc.chemistry[k] = clamp((pc.chemistry[k] != null ? pc.chemistry[k] : 55) + 1, 0, 100);
+    const cur = pc.chemistry[k] != null ? pc.chemistry[k] : 50;
+    // Passive weekly chemistry only builds naturally up to 70; 70-100 must be earned in matches & 2s
+    if (cur < 70) pc.chemistry[k] = clamp(cur + 1, 0, 70);
   }
   if (me && mates.length) {
-    const avg = mates.reduce((s, m) => s + (pc.chemistry[String(m.id)] ?? 55), 0) / mates.length;
+    const avg = mates.reduce((s, m) => s + (pc.chemistry[String(m.id)] ?? 50), 0) / mates.length;
     if (avg >= 75 && (me.morale || 70) < 72) {
       me.morale = clamp((me.morale || 70) + 2, 0, 100);
     }
@@ -556,6 +563,125 @@ function getTeamAvgChemistry(state, pc) {
   if (!mates.length) return 55;
   const sum = mates.reduce((acc, m) => acc + (pc.chemistry[String(m.id)] ?? 55), 0);
   return Math.round(sum / mates.length);
+}
+
+// --- Real In-Match Chemistry Modifiers (Layer A: Bot Rating & Sim + Layer B: RLBot Relay + Layer C: Match Loop) ---
+function chemMatchDelta(chem) {
+  const c = Number.isFinite(Number(chem)) ? Number(chem) : 55;
+  if (c >= 90) return 4;
+  if (c >= 80) return 3;
+  if (c >= 70) return 2;
+  if (c >= 60) return 1;
+  if (c >= 40) return 0;
+  if (c >= 25) return -1;
+  return -2;
+}
+
+function describeChemPerks(chem) {
+  const c = Math.round(clamp(Number.isFinite(Number(chem)) ? Number(chem) : 55, 0, 100));
+  const ovrDelta = chemMatchDelta(c);
+  const tier = c >= 90 ? 'Telepathic'
+    : c >= 80 ? 'Locked In'
+    : c >= 70 ? 'Synced'
+    : c >= 60 ? 'Warming Up'
+    : c >= 40 ? 'Neutral'
+    : c >= 25 ? 'Awkward'
+    : 'Ice Cold';
+  return {
+    chem: c,
+    tier,
+    ovrDelta,
+    antiChase: c >= 68,   // respects human dribble / anti-double-commit spacing
+    wingPass: c >= 78,    // wing-to-mid / corner-to-center passing assist
+    boostShare: c >= 85,  // leaves big boost pads when human is low boost
+    elitePass: c >= 90,   // tighter lead pass & wider lane detection
+  };
+}
+
+function getTeammateChem(state, playerId, fallbackName) {
+  if (!state || !state.cpPlayer || !state.cpPlayer.chemistry) return 55;
+  const chemMap = state.cpPlayer.chemistry;
+  if (playerId != null && chemMap[String(playerId)] != null) {
+    return clamp(Number(chemMap[String(playerId)]) || 55, 0, 100);
+  }
+  if (fallbackName && Array.isArray(state.players)) {
+    const low = String(fallbackName).toLowerCase().trim();
+    const hit = state.players.find((p) => p && !p.retired && String(p.name || '').toLowerCase().trim() === low);
+    if (hit && chemMap[String(hit.id)] != null) {
+      return clamp(Number(chemMap[String(hit.id)]) || 55, 0, 100);
+    }
+  }
+  return 55;
+}
+
+function getTeammateChemForCar(state, car) {
+  if (!state || state.mode !== 'player' || !car) return null;
+  if (car.pid != null && Number(car.pid) === Number(state.userPlayerId)) return null;
+  const chem = getTeammateChem(state, car.pid, car.name);
+  return { chem, perks: describeChemPerks(chem) };
+}
+
+function applyOfficialMatchChemProgress(engine, state, fx, result, res) {
+  const pc = ensurePlayerPlusState(engine, state);
+  if (!pc || !fx || fx.__cpSideMatch) return null;
+  if (fx.homeId !== state.userTeamId && fx.awayId !== state.userTeamId) return null;
+  const r = result || {};
+  const myG = Number(r.teamGoals ?? r.homeGoals ?? 0) || 0;
+  const oppG = Number(r.oppGoals ?? r.awayGoals ?? 0) || 0;
+  const rawPlayers = Array.isArray(r.players) ? r.players : [];
+  const meRaw = rawPlayers.find((pl) => pl && pl.me);
+  const myTeamNum = meRaw ? Number(meRaw.team) : 0;
+
+  if (!fx.__cpChemAcc) fx.__cpChemAcc = { userAssists: 0, mateAssists: {}, games: 0, goalDiff: 0 };
+  const acc = fx.__cpChemAcc;
+  acc.games++;
+  acc.goalDiff += (myG - oppG);
+  if (meRaw) acc.userAssists += Number(meRaw.assists) || 0;
+
+  const mates = (state.players || []).filter((p) => p && !p.retired && p.teamId === state.userTeamId && p.id !== state.userPlayerId);
+  for (const pl of rawPlayers) {
+    if (!pl || pl.me || Number(pl.team) !== myTeamNum) continue;
+    const low = String(pl.name || '').toLowerCase().trim();
+    const hit = mates.find((m) => String(m.name || '').toLowerCase().trim() === low);
+    if (hit) {
+      const k = String(hit.id);
+      acc.mateAssists[k] = (acc.mateAssists[k] || 0) + (Number(pl.assists) || 0);
+    }
+  }
+
+  const seriesOver = !!(fx.played || fx.done || fx.winnerId != null || (res && res.seriesOver));
+  if (!seriesOver || fx.__cpChemApplied) return null;
+  fx.__cpChemApplied = true;
+
+  const isHome = fx.homeId === state.userTeamId;
+  const myW = isHome ? (fx.homeWins ?? 0) : (fx.awayWins ?? 0);
+  const oppW = isHome ? (fx.awayWins ?? 0) : (fx.homeWins ?? 0);
+  const won = fx.winnerId != null ? (fx.winnerId === state.userTeamId) : (myW >= oppW);
+  const bonuses = getOwnedBonuses(pc);
+  const blowoutLoss = !won && (acc.goalDiff <= -4 || (myW === 0 && oppW >= 3));
+
+  const updates = [];
+  for (const m of mates) {
+    const k = String(m.id);
+    const prev = pc.chemistry[k] != null ? pc.chemistry[k] : 50;
+    const combinedAssists = (acc.userAssists || 0) + (acc.mateAssists[k] || 0);
+    const assistBonus = combinedAssists >= 2 ? 1 : 0;
+    let delta = won
+      ? (1 + assistBonus)
+      : (blowoutLoss && !bonuses.rageShield ? -2 : (-1 + assistBonus));
+    const next = clamp(prev + delta, 0, 100);
+    pc.chemistry[k] = next;
+    updates.push({ id: m.id, name: m.name, delta: next - prev, chem: next });
+  }
+
+  if (updates.length) {
+    const parts = updates.map((u) => `${u.name} ${u.delta >= 0 ? '+' : ''}${u.delta} (${u.chem})`);
+    const msg = `Match Chemistry (${won ? 'Win' : 'Loss'}${acc.userAssists > 0 ? `, ${acc.userAssists} ast` : ''}): ${parts.join(' · ')}`;
+    pc.chemMeta.lastMatchLog = { date: state.currentDate || '', won, msg, updates };
+    pc.noticeSeq++;
+    pc.lastEvent = { seq: pc.noticeSeq, kind: 'chem', msg };
+  }
+  return updates;
 }
 
 // --- Lobby & Pro Selection Helpers for 6-Mans, Feer 1v1 & 2v2 Showmatch ---
@@ -836,10 +962,18 @@ function finalizeSideMatchRewards(engine, state, pc, fx, isLivePlayed) {
     if (Number.isFinite(Number(state.trust))) state.trust = clamp(Number(state.trust) + trustGain, 0, 100);
 
     const blueMates = (fx.blueIds || []).slice(1).map((id) => (state.players || []).find((p) => p && p.id === id)).filter(Boolean);
-    const chemGain = won ? 8 : 5;
+    let liveAssists = 0;
+    if (isLivePlayed && Array.isArray(fx.games)) {
+      for (const g of fx.games) {
+        for (const pl of (g.players || [])) {
+          if (pl && pl.team === 0) liveAssists += Number(pl.assists) || 0;
+        }
+      }
+    }
+    const chemGain = (won ? 3 : 1) + (liveAssists >= 2 ? 1 : 0);
     for (const bm of blueMates) {
       const k = String(bm.id);
-      pc.chemistry[k] = clamp((pc.chemistry[k] ?? (bm.teamId === state.userTeamId ? 55 : 35)) + chemGain, 0, 100);
+      pc.chemistry[k] = clamp((pc.chemistry[k] ?? (bm.teamId === state.userTeamId ? 50 : 30)) + chemGain, 0, 100);
     }
     const fGain = Math.round((won ? 900 : 450) * liveMult * bonuses.prMult);
     addUserFollowers(engine, state, fGain);
@@ -928,9 +1062,19 @@ function finalizeSideMatchRewards(engine, state, pc, fx, isLivePlayed) {
     addUserFollowers(engine, state, fGain);
     if (won && me) me.form = clamp((me.form || 0) + 1, -5, 5);
 
+    let partnerChemGain = 0;
     if (partner) {
+      let liveAst = 0;
+      if (isLivePlayed && Array.isArray(fx.games)) {
+        for (const g of fx.games) {
+          for (const pl of (g.players || [])) {
+            if (pl && pl.team === 0) liveAst += Number(pl.assists) || 0;
+          }
+        }
+      }
       const pk = String(partner.id);
-      pc.chemistry[pk] = clamp((pc.chemistry[pk] ?? (partner.teamId === state.userTeamId ? 55 : 35)) + (won ? 10 : 6), 0, 100);
+      partnerChemGain = (won ? 4 : 2) + (liveAst >= 2 ? 1 : 0);
+      pc.chemistry[pk] = clamp((pc.chemistry[pk] ?? (partner.teamId === state.userTeamId ? 50 : 30)) + partnerChemGain, 0, 100);
     }
     if (opp) {
       const hKey = String(opp.id);
@@ -950,7 +1094,7 @@ function finalizeSideMatchRewards(engine, state, pc, fx, isLivePlayed) {
       viral: isLivePlayed ? 1.9 : 1.5,
     });
 
-    summary = `2v2 Showmatch vs ${oppName} (${isLivePlayed ? 'Played' : 'Sim'}): ${won ? 'WON' : 'LOST'} ${score} · +$${basePrize.toLocaleString()}, +${fGain.toLocaleString()} followers${partner ? `, +${won ? 10 : 6} Chem w/ ${partner.name}` : ''}`;
+    summary = `2v2 Showmatch vs ${oppName} (${isLivePlayed ? 'Played' : 'Sim'}): ${won ? 'WON' : 'LOST'} ${score} · +$${basePrize.toLocaleString()}, +${fGain.toLocaleString()} followers${partner ? `, +${partnerChemGain} Chem w/ ${partner.name}` : ''}`;
     detail = { ...detail, opponent: oppName, partner: partner ? partner.name : null, prize: basePrize, followers: fGain };
   }
 
@@ -1151,19 +1295,19 @@ function handleChemHangout(engine, state, targetId) {
   if (!target) return { ok: false, error: 'Player not found.' };
 
   const rng = hashSeed(`${today}|hangout|${target.id}|${pc.chemMeta.hangoutCount}`);
-  const gain = 8 + Math.floor(rng * 7);
+  const gain = 3 + Math.floor(rng * 3);
   const k = String(target.id);
-  const base = pc.chemistry[k] != null ? pc.chemistry[k] : (target.teamId === state.userTeamId ? 55 : 35);
+  const base = pc.chemistry[k] != null ? pc.chemistry[k] : (target.teamId === state.userTeamId ? 50 : 30);
   pc.chemistry[k] = clamp(base + gain, 0, 100);
 
-  if (me) me.morale = clamp((me.morale || 70) + 3, 0, 100);
-  target.morale = clamp((target.morale || 70) + 3, 0, 100);
+  if (me) me.morale = clamp((me.morale || 70) + 2, 0, 100);
+  target.morale = clamp((target.morale || 70) + 2, 0, 100);
 
   pc.chemMeta.lastHangoutWeek = wk;
   pc.chemMeta.hangoutCount = (pc.chemMeta.hangoutCount || 0) + 1;
 
   const isMate = target.teamId === state.userTeamId;
-  const msg = `Queued Ranked 2s with ${target.name}: Chemistry +${gain} (${pc.chemistry[k]}/100)${isMate ? ' · Squad morale +3' : ''}`;
+  const msg = `Queued Ranked 2s with ${target.name}: Chemistry +${gain} (${pc.chemistry[k]}/100)${isMate ? ' · Squad morale +2' : ''}`;
   if (pc.chemistry[k] >= 80 && rng > 0.5) {
     pushSocialPost(engine, state, {
       mine: true,
@@ -1200,7 +1344,7 @@ function handleRecruitFriend(engine, state, targetId) {
   const myTeam = typeof engine?.teamById === 'function' ? engine.teamById(state, state.userTeamId) : null;
   const oppTeam = typeof engine?.teamById === 'function' ? engine.teamById(state, target.teamId) : null;
   pc.chemMeta.lastRecruitDate = today;
-  pc.chemistry[String(target.id)] = clamp(chem + 8, 0, 100);
+  pc.chemistry[String(target.id)] = clamp(chem + 3, 0, 100);
   const fGain = Math.round(3200 * getOwnedBonuses(pc).prMult);
   addUserFollowers(engine, state, fGain);
 
@@ -1305,7 +1449,7 @@ function maybeQueuePressConference(engine, state, fixtureOrCtx) {
     options: [
       { tone: 'humble', label: tpl.humble.label, quote: fillTxt(tpl.humble.quote), effects: '+1 Trust · +1 Morale · +450 Fans' },
       { tone: 'cocky',  label: tpl.cocky.label,  quote: fillTxt(tpl.cocky.quote),  effects: 'Modest Fans · +10 Rivalry Heat · -1 Trust Risk' },
-      { tone: 'team',   label: tpl.team.label,   quote: fillTxt(tpl.team.quote),   effects: '+2 Squad Chem · +2 Squad Morale · +1 Trust' },
+      { tone: 'team',   label: tpl.team.label,   quote: fillTxt(tpl.team.quote),   effects: '+1 Squad Chem · +2 Squad Morale · +1 Trust' },
     ],
   };
   return pc.interviews.pending;
@@ -1380,10 +1524,10 @@ function handleInterview(engine, state, tone) {
       m.morale = clamp((m.morale || 70) + 2, 0, 100);
       if (m.id !== me.id) {
         const k = String(m.id);
-        pc.chemistry[k] = clamp((pc.chemistry[k] ?? 55) + 2, 0, 100);
+        pc.chemistry[k] = clamp((pc.chemistry[k] ?? 50) + 1, 0, 100);
       }
     }
-    summary = `Team-First presser: +2 Squad Chemistry, +2 Squad Morale, +1 Trust, +${fGain.toLocaleString()} followers`;
+    summary = `Team-First presser: +1 Squad Chemistry, +2 Squad Morale, +1 Trust, +${fGain.toLocaleString()} followers`;
   }
 
   pushSocialPost(engine, state, {
@@ -1576,10 +1720,118 @@ function computeLegacyAndGoat(engine, state, pc, bonuses) {
 // --- INTERCONTINENTAL TRANSFERS (Both Player Career & Manager Career!) ---
 // Allows cross-region offers for the user in Player Career AND cross-region
 // AI club signings in BOTH Player Career and Manager Career during transfer windows.
+function safePlayerValue(engine, state, player) {
+  let v = NaN;
+  if (typeof engine?.playerValue === 'function') {
+    try {
+      v = Number(engine.playerValue(state, player));
+    } catch { v = NaN; }
+  }
+  if (!Number.isFinite(v) || v <= 0) {
+    const r = Math.max(40, Number(player && player.rating) || 70);
+    const scale = ecoScale(engine, state);
+    v = Math.round(Math.max(2000, Math.pow(Math.max(1, r - 50), 2) * 35) * scale);
+  }
+  return Math.max(1000, Math.round(v / 1000) * 1000);
+}
+
+function safePlayerWage(engine, state, player, club) {
+  let w = NaN;
+  if (club && typeof engine?.careerWageAt === 'function') {
+    try { w = Number(engine.careerWageAt(state, player, club)); } catch { w = NaN; }
+  }
+  if ((!Number.isFinite(w) || w <= 0) && typeof engine?.wageFor === 'function') {
+    try { w = Number(engine.wageFor(player, state)); } catch { w = NaN; }
+  }
+  if (!Number.isFinite(w) || w <= 0) {
+    w = Math.max(100, Number(player && player.wage) || Math.round(800 * ecoScale(engine, state)));
+  }
+  return Math.max(100, Math.round(w / 50) * 50);
+}
+
+function pushVanillaInbox(state, entry) {
+  if (!Array.isArray(state.inbox)) state.inbox = [];
+  state.inbox.push({
+    id: (state.nextId = (state.nextId || 6500) + 1),
+    date: state.currentDate || '2026-09-01',
+    unread: true,
+    resolved: false,
+    ...entry,
+  });
+  if (state.inbox.length > 120) {
+    state.inbox.splice(0, state.inbox.length - 120);
+  }
+}
+
+function getCareerMoveStore(state) {
+  if (!state.careerMove || !Array.isArray(state.careerMove.offers)) {
+    state.careerMove = { offers: [], request: false, lastBidOn: null, nextId: 1 };
+  }
+  // Migrate any orphaned offers from v1.2.0's plural state.careerMoves into vanilla's singular state.careerMove
+  if (state.careerMoves && Array.isArray(state.careerMoves.offers) && state.careerMoves.offers.length) {
+    const cm = state.careerMove;
+    for (const old of state.careerMoves.offers) {
+      if (!old) continue;
+      old.id = cm.nextId++;
+      cm.offers.push(old);
+    }
+    if (cm.offers.length > 20) cm.offers = cm.offers.slice(-20);
+    delete state.careerMoves;
+  }
+  return state.careerMove;
+}
+
+// Auto-repair stale v1.2.0 intercontinental offers (orphaned state.careerMoves, status: 'open', or NaN fee) on load
+function repairIntercontinentalOffers(engine, state) {
+  if (!isPC(engine, state)) return;
+  if (!state.careerMove && !state.careerMoves) return;
+  const cm = getCareerMoveStore(state);
+  const today = state.currentDate || '2026-09-01';
+  const me = getUserPlayer(engine, state);
+  const myTeam = (state.teams || []).find((t) => t && t.id === state.userTeamId);
+  for (const o of cm.offers) {
+    if (!o || !o.intercontinental) continue;
+    const suitor = (state.teams || []).find((t) => t && t.id === o.clubId);
+    if (!Number.isFinite(Number(o.fee)) || Number(o.fee) <= 0) {
+      const baseFee = me ? safePlayerValue(engine, state, me) : Math.round(25000 * ecoScale(engine, state));
+      o.fee = suitor && Number.isFinite(Number(suitor.budget)) && suitor.budget >= 1000
+        ? Math.min(baseFee, Math.floor(suitor.budget / 1000) * 1000)
+        : baseFee;
+    }
+    if (!Number.isFinite(Number(o.wage)) || Number(o.wage) <= 0) {
+      o.wage = me ? safePlayerWage(engine, state, me, suitor) : 1000;
+      o.offerWage = o.wage;
+      o.maxWage = Math.round((o.wage * 1.25) / 50) * 50;
+    }
+    if (o.status === 'open') {
+      const expired = (o.expires && String(today) > String(o.expires))
+        || !suitor
+        || (suitor.budget || 0) < o.fee;
+      o.status = expired ? 'expired' : 'pending';
+      if (o.status === 'pending' && suitor) {
+        const hasLetter = Array.isArray(state.inbox) && state.inbox.some(
+          (m) => m && m.type === 'career_offer' && m.data && m.data.offerId === o.id
+        );
+        if (!hasLetter) {
+          pushVanillaInbox(state, {
+            type: 'career_offer',
+            title: `${suitor.name} (${suitor.region || 'Intl'}) want to sign you`,
+            body: `${suitor.name} (${suitor.region || 'Intl'}) have bid $${o.fee.toLocaleString()} for you, and sent over a contract: $${o.wage.toLocaleString()} a week for ${o.seasons || 2} seasons. Open it to sign, counter or turn it down. If you agree terms, it is up to ${myTeam ? myTeam.name : 'your club'} whether they sell. The offer stands until ${o.expires || today}. ${o.role === 'starter' ? 'They are signing you to start.' : 'They are signing you as a squad player: you would start on the bench.'}`,
+            data: { offerId: o.id, teamId: suitor.id },
+            actionable: true,
+          });
+        }
+      }
+    }
+  }
+}
+
 function processIntercontinentalTransfers(engine, state, rand) {
   if (!state || !Array.isArray(state.teams) || !Array.isArray(state.players)) return null;
   const cfg = state.careerPlus || state.jnyMod || {};
   if (cfg.intercontinental === false) return null;
+
+  repairIntercontinentalOffers(engine, state);
 
   // Only run during open transfer windows
   const tw = typeof engine?.transferWindow === 'function' ? engine.transferWindow(state) : { open: true };
@@ -1604,59 +1856,60 @@ function processIntercontinentalTransfers(engine, state, rand) {
   if (isPC(engine, state)) {
     const me = getUserPlayer(engine, state);
     const myTeam = clubs.find((t) => t.id === state.userTeamId);
-    const cm = state.careerMoves || (state.careerMoves = { offers: [], request: false, lastBidOn: null, nextId: 1 });
-    if (!Array.isArray(cm.offers)) cm.offers = [];
-    const hasLiveOffer = cm.offers.some((o) => o && ['open', 'countered', 'club_deciding', 'pending'].includes(o.status));
-    const cdOk = !ct.lastUserBidDate || daysBetweenIso(ct.lastUserBidDate, today) >= 6;
+    const cm = getCareerMoveStore(state);
+    const hasLiveOffer = cm.offers.some((o) => o && (o.status === 'pending' || o.status === 'countered' || o.status === 'agreed'));
+    const cdOk = !ct.lastUserBidDate || daysBetweenIso(ct.lastUserBidDate, today) >= 5;
+    const alreadyMoved = !!(me && me.signedDate && tw.opensOn && String(me.signedDate) >= String(tw.opensOn));
 
-    if (me && !me.retired && myTeam && (me.rating || 70) >= 74 && !hasLiveOffer && cdOk) {
+    if (me && !me.retired && myTeam && me.teamId === myTeam.id && (me.rating || 70) >= 68 && !hasLiveOffer && cdOk && !alreadyMoved) {
+      const baseVal = safePlayerValue(engine, state, me);
+      const fee = Math.max(1000, Math.round((baseVal * (0.92 + rng() * 0.28)) / 1000) * 1000);
       const foreignSuitors = clubs.filter((c) => {
         if (c.id === myTeam.id || c.region === myTeam.region) return false;
         if (c.playerIds.length >= rosterMax) return false;
+        if ((c.budget || 0) < fee) return false;
         const avgOvr = c.playerIds.reduce((s, pid) => s + ((engine.playerById?.(state, pid)?.rating) || 72), 0) / Math.max(1, c.playerIds.length);
-        // Realistic match: club targets players within -7 OVR of their roster average (starters or high-upside prospects)
-        return (me.rating || 70) >= avgOvr - 7;
+        // Realistic match: club targets players within -8 OVR of their roster average (starters or high-upside prospects)
+        return (me.rating || 70) >= avgOvr - 8;
       });
-      const bidChance = (me.rating || 70) >= 84 ? 0.24 : 0.14;
+      let bidChance = (me.rating || 70) >= 82 ? 0.26 : 0.16;
+      if (cm.request) bidChance = Math.min(0.6, bidChance * 1.7);
       if (foreignSuitors.length && rng() < bidChance) {
         const suitor = foreignSuitors[Math.floor(rng() * foreignSuitors.length) % foreignSuitors.length];
-        const fee = typeof engine?.playerValue === 'function'
-          ? Math.max(1000, Math.round(engine.playerValue(me, state) * (0.95 + rng() * 0.25)))
-          : Math.round(25000 * ecoScale(engine, state));
-        const baseWage = typeof engine?.wageFor === 'function' ? engine.wageFor(me, state) : (me.wage || 1500);
-        const offerWage = Math.max(100, Math.round((Math.max(me.wage || 0, baseWage) * (1.15 + rng() * 0.2)) / 50) * 50);
+        const baseWage = safePlayerWage(engine, state, me, suitor);
+        const offerWage = Math.max(100, Math.round((Math.max(me.wage || 0, baseWage) * (1.10 + rng() * 0.2)) / 50) * 50);
         const role = typeof engine?.careerRoleAt === 'function' ? engine.careerRoleAt(state, me, suitor) : 'starter';
         const expDate = typeof engine?.addDays === 'function' ? engine.addDays(today, 10) : today;
+        const expires = (tw.closesOn && String(tw.closesOn) < String(expDate)) ? tw.closesOn : expDate;
+        const seasons = 2 + Math.floor(rng() * 3);
         const offer = {
           id: (cm.nextId = (cm.nextId || 1) + 1),
           clubId: suitor.id,
           fee,
           wage: offerWage,
           offerWage,
-          seasons: 2 + Math.floor(rng() * 3),
+          seasons,
           role,
-          maxWage: Math.round((offerWage * 1.25) / 50) * 50,
+          maxWage: Math.round((offerWage * (1.18 + rng() * 0.17)) / 50) * 50,
           date: today,
-          status: 'open',
+          status: 'pending',
           final: false,
-          expires: (tw.closesOn && tw.closesOn < expDate) ? tw.closesOn : expDate,
+          expires,
           intercontinental: true,
         };
         cm.offers.push(offer);
+        if (cm.offers.length > 20) cm.offers = cm.offers.slice(-20);
         cm.lastBidOn = today;
         ct.lastUserBidDate = today;
-        out.userOffer = { club: suitor.name, fromRegion: myTeam.region, toRegion: suitor.region, wage: offerWage, fee };
+        out.userOffer = { id: offer.id, club: suitor.name, fromRegion: myTeam.region, toRegion: suitor.region, wage: offerWage, fee, role };
 
-        if (Array.isArray(state.inbox)) {
-          state.inbox.unshift({
-            id: (state.nextId = (state.nextId || 6500) + 1),
-            date: today,
-            from: `${suitor.name} (${suitor.region})`,
-            subject: `🌍 Intercontinental Offer from ${suitor.name} (${suitor.region})`,
-            body: `${suitor.name} from ${suitor.region} have submitted an official cross-region transfer offer to bring you overseas (${role === 'starter' ? 'Starting Spot' : 'Squad Role'}, $${offerWage.toLocaleString()}/wk). Check Agency → Offers to negotiate or accept!`,
-            unread: true,
-          });
-        }
+        pushVanillaInbox(state, {
+          type: 'career_offer',
+          title: `${suitor.name} (${suitor.region}) want to sign you`,
+          body: `${suitor.name} (${suitor.region}) have bid $${fee.toLocaleString()} for you, and have sent over an intercontinental contract: $${offerWage.toLocaleString()} a week for ${seasons} seasons. Open it to sign, counter or turn it down. If you agree terms, it is up to ${myTeam.name} whether they sell. The offer stands until ${expires}. ${role === 'starter' ? 'They are signing you to start.' : 'They are signing you as a squad player: you would start on the bench.'}`,
+          data: { offerId: offer.id, teamId: suitor.id },
+          actionable: true,
+        });
         pushSocialPost(engine, state, {
           name: 'ShiftRLCS',
           handle: 'ShiftRLE',
@@ -1683,7 +1936,7 @@ function processIntercontinentalTransfers(engine, state, rand) {
         if (!seller || seller.region === buyer.region) return false;
         if (seller.playerIds.length <= 3) return false; // never gut a club below 3 starters
         if (typeof engine?.residencyBlock === 'function' && engine.residencyBlock(state, buyer, p)) return false;
-        const val = typeof engine?.playerValue === 'function' ? engine.playerValue(p, state) : Math.round(30000 * ecoScale(engine, state));
+        const val = safePlayerValue(engine, state, p);
         return (buyer.budget || 0) >= val * 0.85;
       });
 
@@ -1693,21 +1946,20 @@ function processIntercontinentalTransfers(engine, state, rand) {
         const pickIdx = Math.floor(rng() * Math.min(10, foreignTargets.length));
         const target = foreignTargets[pickIdx];
         const seller = clubs.find((t) => t.id === target.teamId);
-        const fee = typeof engine?.playerValue === 'function'
-          ? Math.max(1000, Math.round(engine.playerValue(target, state) * (0.9 + rng() * 0.2)))
-          : Math.round(30000 * ecoScale(engine, state));
-        const newWage = typeof engine?.wageFor === 'function'
-          ? Math.max(target.wage || 0, Math.round(engine.wageFor(target, state) * 1.1))
-          : (target.wage || 1500);
-        const contractEnd = (Number(state.season || state.seasonYear || 2026) + 2);
+        const val = safePlayerValue(engine, state, target);
+        const rawFee = Math.max(1000, Math.round((val * (0.9 + rng() * 0.2)) / 1000) * 1000);
+        const fee = Math.min(rawFee, Math.max(1000, Math.floor((buyer.budget || rawFee) / 1000) * 1000));
+        const newWage = Math.max(target.wage || 0, Math.round((safePlayerWage(engine, state, target, buyer) * 1.1) / 50) * 50);
+        const contractSeasons = 2 + Math.floor(rng() * 3);
 
         if (typeof engine?.completeTransfer === 'function') {
-          engine.completeTransfer(state, target, seller, buyer, fee, contractEnd, newWage, rng);
+          engine.completeTransfer(state, target, seller, buyer, fee, contractSeasons, newWage, rng);
         } else {
           seller.playerIds = seller.playerIds.filter((id) => id !== target.id);
           buyer.playerIds.push(target.id);
           target.teamId = buyer.id;
           target.wage = newWage;
+          target.contractSeasons = contractSeasons;
           seller.budget = (seller.budget || 0) + fee;
           buyer.budget = Math.max(0, (buyer.budget || 0) - fee);
         }
@@ -2007,13 +2259,23 @@ function buildPlayerPlusSnapshot(engine, state) {
 
   const teammates = (state.players || [])
     .filter((p) => p && !p.retired && p.teamId === state.userTeamId && (!me || p.id !== me.id))
-    .map((p) => ({
-      id: p.id, name: p.name,
-      rating: Math.round(p.rating || 70),
-      morale: Math.round(p.morale || 70),
-      chemistry: pc.chemistry[String(p.id)] ?? 55,
-      isTeammate: true,
-    }))
+    .map((p) => {
+      const chem = pc.chemistry[String(p.id)] ?? 55;
+      const perks = describeChemPerks(chem);
+      return {
+        id: p.id, name: p.name,
+        rating: Math.round(p.rating || 70),
+        morale: Math.round(p.morale || 70),
+        chemistry: chem,
+        ovrDelta: perks.ovrDelta,
+        tier: perks.tier,
+        antiChase: perks.antiChase,
+        wingPass: perks.wingPass,
+        boostShare: perks.boostShare,
+        elitePass: perks.elitePass,
+        isTeammate: true,
+      };
+    })
     .sort((a, b) => b.rating - a.rating);
 
   const proFriends = (state.players || [])
@@ -2098,6 +2360,11 @@ function buildPlayerPlusSnapshot(engine, state) {
     },
     chemistry: {
       avgTeamChem,
+      avgOvrDelta: teammates.length
+        ? Math.round((teammates.reduce((s, t) => s + t.ovrDelta, 0) / teammates.length) * 10) / 10
+        : 0,
+      activeRelayCount: teammates.filter((t) => t.antiChase).length,
+      lastMatchLog: pc.chemMeta.lastMatchLog || null,
       duoSynergy: avgTeamChem >= 75,
       hangoutReady: pc.chemMeta.lastHangoutWeek !== wk,
       recruitWaitDays,
@@ -2249,20 +2516,39 @@ function wrapPlayerEngine(engine) {
   // 6. Weekly passive creator pay / followers / morale + press conference + Intercontinental Transfers (BOTH modes!)
   const origAdvance = engine.advance;
   if (typeof origAdvance === 'function') {
-    engine.advance = function pcAdvance(state, rand, ...rest) {
-      if (isPC(engine, state)) {
+    engine.advance = function pcAdvance(state, rand, mode, ...rest) {
+      const pcMode = isPC(engine, state);
+      if (pcMode) {
         const pc = ensurePlayerPlusState(engine, state);
         const me = getUserPlayer(engine, state);
         if (me && pc) me.__cpDeclineShield = getOwnedBonuses(pc).declineShield || 0;
       }
-      const res = origAdvance.call(this, state, rand, ...rest);
-      if (isPC(engine, state)) {
-        applyWeeklyPassiveTick(engine, state);
-        scanRecentMatchesForPress(engine, state);
+      const runPostDay = () => {
+        if (pcMode) {
+          applyWeeklyPassiveTick(engine, state);
+          scanRecentMatchesForPress(engine, state);
+        }
+        try {
+          return processIntercontinentalTransfers(engine, state, typeof rand === 'function' ? rand : null);
+        } catch { return null; }
+      };
+      // Step day-by-day on 'next' in Player Career (and when advancing across open transfer windows)
+      // so weekly creator/morale ticks & intercontinental transfer offers roll on every day of the window
+      // instead of getting skipped in a single multi-week jump!
+      if (mode === 'next' && pcMode) {
+        let lastRes = { stopped: 'day' };
+        for (let i = 0; i < 200; i++) {
+          const prevDate = state && state.currentDate;
+          lastRes = origAdvance.call(this, state, rand, 'day', ...rest);
+          const icOut = runPostDay();
+          if (lastRes && lastRes.stopped !== 'day') return lastRes;
+          if (icOut && icOut.userOffer) return { stopped: 'day', intercontinentalOffer: icOut.userOffer };
+          if (!state || state.currentDate === prevDate) break;
+        }
+        return lastRes;
       }
-      try {
-        processIntercontinentalTransfers(engine, state, typeof rand === 'function' ? rand : null);
-      } catch { }
+      const res = origAdvance.call(this, state, rand, mode, ...rest);
+      runPostDay();
       return res;
     };
   }
@@ -2417,6 +2703,7 @@ function wrapPlayerEngine(engine) {
       const res = origApplyUserResult.call(this, state, fx, result, rand);
       if (isPC(engine, state)) {
         ensurePlayerPlusState(engine, state);
+        applyOfficialMatchChemProgress(engine, state, fx, result, res);
         if (fx && typeof fx === 'object' && (fx.played || fx.done || fx.winnerId != null || (res && res.seriesOver))) {
           maybeQueuePressConference(engine, state, fx);
         } else {
@@ -2424,6 +2711,50 @@ function wrapPlayerEngine(engine) {
         }
       }
       return res;
+    };
+  }
+
+  // 8. Layer A: Live RLBot Match Rating Boost via engine.talkBoostFor(fx, playerId)
+  // Called by main.js botCarFor() for every bot in live RLBot matches (official RLCS + 6Mans + 2v2).
+  // Never mutates displayed OVR or transfer value; only boosts user's AI teammates based on Chemistry!
+  const origTalkBoostFor = engine.talkBoostFor;
+  if (typeof origTalkBoostFor === 'function') {
+    engine.talkBoostFor = function pcTalkBoostFor(fx, playerId) {
+      const base = Number(origTalkBoostFor.call(this, fx, playerId)) || 0;
+      const st = _activePCState;
+      if (!st || !isPC(engine, st) || playerId == null || Number(playerId) === Number(st.userPlayerId)) {
+        return base;
+      }
+      let isUserMate = false;
+      if (fx && fx.__cpSideMatch) {
+        isUserMate = Array.isArray(fx.blueIds) && fx.blueIds.includes(playerId);
+      } else if (fx && (fx.homeId === st.userTeamId || fx.awayId === st.userTeamId)) {
+        const p = typeof engine.playerById === 'function'
+          ? engine.playerById(st, playerId)
+          : (st.players || []).find((x) => x && x.id === playerId);
+        isUserMate = !!(p && p.teamId === st.userTeamId);
+      }
+      if (!isUserMate) return base;
+      const chem = getTeammateChem(st, playerId);
+      return base + chemMatchDelta(chem);
+    };
+  }
+
+  // 9. Layer A: Simulated Match Strength Boost via engine.teamStrength(state, lineup, fx)
+  const origTeamStrength = engine.teamStrength;
+  if (typeof origTeamStrength === 'function') {
+    engine.teamStrength = function pcTeamStrength(state, lineup, fx) {
+      const base = origTeamStrength.call(this, state, lineup, fx);
+      if (!Number.isFinite(base) || !isPC(engine, state) || !Array.isArray(lineup) || lineup.length < 2) {
+        return base;
+      }
+      if (!lineup.includes(state.userPlayerId)) return base;
+      let sumDelta = 0;
+      for (const pid of lineup) {
+        if (pid == null || Number(pid) === Number(state.userPlayerId)) continue;
+        sumDelta += chemMatchDelta(getTeammateChem(state, pid));
+      }
+      return base + (sumDelta / lineup.length);
     };
   }
 
@@ -2500,6 +2831,9 @@ module.exports = {
   itemPrice,
   ensurePlayerPlusState,
   getOwnedBonuses,
+  chemMatchDelta,
+  describeChemPerks,
+  getTeammateChemForCar,
   applyWeeklyPassiveTick,
   maybeQueuePressConference,
   activeTournamentLock,

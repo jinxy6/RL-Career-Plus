@@ -50,7 +50,7 @@ $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 
 $resArgs = @()
-foreach ($f in @('inproc.js','ui.js','launcher.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js','player-engine.js','player-ui.js','addon-it.js','lang-it.json')) {
+foreach ($f in @('inproc.js','ui.js','launcher.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js','player-engine.js','player-ui.js','addon-it.js','lang-it.json','chem_relay.py')) {
   $resArgs += "/resource:$(Join-Path $src $f),$f"
 }
 $resArgs += "/resource:$dllOut,rlcareerplus.dll"

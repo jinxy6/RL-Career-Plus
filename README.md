@@ -2,6 +2,14 @@
 
 **RL Career+** is a standalone, non-destructive community add-on for **RL Career Hub (`0.2.0-beta.35/36`)**, supporting **both Manager Career and Player Career**. It launches alongside your existing install in-memory without modifying `RL Career Hub.exe`, `app.asar`, or breaking your existing saves.
 
+## What's New in v1.2.1
+
+- **Real In-Match Teammate Chemistry (Live RLBot + Sims):**
+  - **Live Bot & Sim Rating Scaling (`-2` to `+4` Match OVR):** High chemistry sharpens teammate AI reaction speed, hesitation, and sim strength (teammates only, never alters displayed OVR or transfer value).
+  - **Real-Time RLBot Chemistry Relay (`chem_relay.py`):** Automatically wraps `68+` chem teammate bots (Nexto, Ripple, and BotPack) with zero vanilla file edits — unlocking **Anti-Chase & Dribble Space (`68+`)**, **Wing-to-Mid Passing Assist (`78+` / Elite `90+`)**, and **Big Boost Pad Sharing (`85+`)**.
+  - **Rebalanced Match-Driven Progression:** Chemistry grows naturally from winning & assisting in live matches (`+1–2`/series), nerfed weekly 2s hangouts (`+3–5`), nerfed 6Mans/2v2 gains, passive tick capped at `70`, and unfamiliar new-club teammates start at `38`.
+- **Cross-Region Transfer Offers Fix:** Fixed Player Career intercontinental offers writing to the wrong state key, status (`open` → `pending`), swapped `playerValue` args, missing buyer budget check, actionable `career_offer` inbox letter, day-by-day `Advance` stepping, and AI contract length — with automatic save migration for existing v1.2.0 saves.
+
 ## What's New in v1.2
 
 ### 1. Pro Life Hub (Massive Player Career Expansion — 5 New Systems!)
