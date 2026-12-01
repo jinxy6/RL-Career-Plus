@@ -33,7 +33,7 @@ if ($vsDev -and (Test-Path (Join-Path $BakkesSdk 'lib\pluginsdk.lib'))) {
 
 # 2. Validate JS & run unit tests
 Write-Host '[2/3] Validating JS & running self-checks...'
-foreach ($f in @('launcher.js','inproc.js','ui.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js')) {
+foreach ($f in @('launcher.js','inproc.js','ui.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js','player-engine.js','player-ui.js','addon-it.js')) {
   node --check (Join-Path $src $f)
   if ($LASTEXITCODE -ne 0) { throw "Syntax error in $f" }
 }
@@ -41,6 +41,8 @@ node (Join-Path $src 'test_addon.js')
 if ($LASTEXITCODE -ne 0) { throw 'test_addon.js failed' }
 node (Join-Path $src 'test_staff.js')
 if ($LASTEXITCODE -ne 0) { throw 'test_staff.js failed' }
+node (Join-Path $src 'test_player_career.js')
+if ($LASTEXITCODE -ne 0) { throw 'test_player_career.js failed' }
 
 # 3. Compile standalone RL Career Hub - Career+.exe
 Write-Host '[3/3] Building standalone executable...'
@@ -48,7 +50,7 @@ $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 
 $resArgs = @()
-foreach ($f in @('inproc.js','ui.js','launcher.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js')) {
+foreach ($f in @('inproc.js','ui.js','launcher.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js','player-engine.js','player-ui.js','addon-it.js','lang-it.json')) {
   $resArgs += "/resource:$(Join-Path $src $f),$f"
 }
 $resArgs += "/resource:$dllOut,rlcareerplus.dll"

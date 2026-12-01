@@ -308,6 +308,10 @@ function ensureStaffState(engine, state) {
     state.cpStaff.lastFacilityBillMonth = String(state.currentDate).slice(0, 7);
   }
 
+  if (typeof engine.isPlayerCareer === 'function' && engine.isPlayerCareer(state)) {
+    return null;
+  }
+
   // Hand Auto-Train exclusively to Assistant Coach (disable RL Career+'s free built-in autoTrain even on fresh saves!)
   if (!state.careerPlus || typeof state.careerPlus !== 'object') state.careerPlus = {};
   state.careerPlus.autoTrain = false;

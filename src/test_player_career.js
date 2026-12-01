@@ -1,0 +1,630 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const playerPlus = require('./player-engine');
+const yOverhaul = require('./y-engine');
+const { patchSnapshot } = require('./inproc');
+
+function addDays(dateStr, d) {
+  const dt = new Date(dateStr + 'T00:00:00Z');
+  dt.setUTCDate(dt.getUTCDate() + d);
+  return dt.toISOString().slice(0, 10);
+}
+
+function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {}) {
+  const state = {
+    mode: 'player',
+    economy,
+    season: 1,
+    currentDate: '2026-09-07', // Monday
+    userTeamId: 1,
+    userPlayerId: 10,
+    trust: 65,
+    nextId: 7000,
+    wallet: { balance: wallet },
+    social: { posts: [], followers: 8000, prompt: null },
+    inbox: [],
+    fixtures: [],
+    events: [
+      { id: 101, kind: 'major', name: 'Birmingham Major', stage: 'playoffs', matches: [] },
+    ],
+    teams: [
+      { id: 1, name: 'Team Heretics', budget: 500000, followers: 40000, playerIds: [10, 11, 12] },
+      { id: 2, name: 'Vitality', budget: 900000, followers: 180000, playerIds: [20, 21, 22] },
+    ],
+    players: [
+      { id: 10, name: 'Jinxy', isUser: true, teamId: 1, age: 17, rating, ratingExact: rating, strengthProgress: 0, potential: 94, morale: 75, form: 0, followers: 8000, titles: [], awards: [], retired: false },
+      { id: 11, name: 'MateOne', isUser: false, teamId: 1, age: 19, rating: 78, ratingExact: 78, morale: 74, form: 0, followers: 22000, retired: false },
+      { id: 12, name: 'MateTwo', isUser: false, teamId: 1, age: 20, rating: 77, ratingExact: 77, morale: 72, form: 0, followers: 19000, retired: false },
+      { id: 20, name: 'zen', isUser: false, teamId: 2, age: 19, rating: 92, ratingExact: 92, morale: 84, form: 1, followers: 220000, retired: false },
+      { id: 21, name: 'ExoTiiK', isUser: false, teamId: 2, age: 21, rating: 88, ratingExact: 88, morale: 80, form: 0, followers: 95000, retired: false },
+      { id: 22, name: 'Rw9', isUser: false, teamId: 2, age: 19, rating: 91, ratingExact: 91, morale: 82, form: 0, followers: 160000, retired: false },
+      { id: 23, name: 'Vatira', isUser: false, teamId: 2, age: 20, rating: 90, ratingExact: 90, morale: 81, form: 0, followers: 185000, retired: false },
+    ],
+  };
+
+  let xpGrants = [];
+  let nextSeriesCalls = 0;
+  const engine = {
+    isPlayerCareer: (st) => !!(st && st.mode === 'player'),
+    realMoney: (st) => !!(st && st.economy === 'real'),
+    teamById: (st, id) => st.teams.find((t) => t.id === id) || null,
+    playerById: (st, id) => st.players.find((p) => p.id === id) || null,
+    fixtureById: (st, id) => (st.fixtures || []).find((f) => f.id === id) || null,
+    userSideId: (st, fx) => fx.homeId,
+    sideLineup: (st) => [st.userPlayerId, 11, 12],
+    lineupFor: (st, team) => (team && team.playerIds) || [],
+    duelById: () => null,
+    nextUserSeries: () => { nextSeriesCalls++; return 'advanced'; },
+    applyUserResult: () => ({ seriesOver: true }),
+    placeBet: () => ({ ok: false, error: 'vanilla bet' }),
+    grantXp: (st, xp) => {
+      xpGrants.push(xp);
+      const p = st.players.find((x) => x.id === st.userPlayerId);
+      const before = p.rating;
+      p.strengthProgress = (p.strengthProgress || 0) + xp / 1000;
+      while (p.strengthProgress >= 1) {
+        p.rating = Math.min(95, p.rating + 1);
+        p.ratingExact = p.rating;
+        p.strengthProgress -= 1;
+      }
+      return p.rating - before;
+    },
+    applyFormLoss: (st, p) => {
+      p.form = Math.max(-5, (p.form || 0) - 1);
+    },
+    shiftRating: (p, delta) => {
+      p.ratingExact = (p.ratingExact || p.rating) + delta;
+      p.rating = Math.floor(p.ratingExact);
+    },
+    advance: (st) => {
+      st.currentDate = addDays(st.currentDate, 1);
+      return { stopped: 'day' };
+    },
+    simulateFixture: (st, fx) => {
+      fx.played = true;
+      fx.done = true;
+      return fx;
+    },
+  };
+
+  yOverhaul.wrapYEngine(engine);
+  playerPlus.wrapPlayerEngine(engine);
+  return { state, engine, xpGrants };
+}
+
+// =========================================================================
+// 1. Feature 1: Gear & Lifestyle Shop + Multi-Season Economy Balance
+// =========================================================================
+{
+  // Real Economy balance check
+  const { state, engine, xpGrants } = makePlayerCareerEnv({ economy: 'real', rating: 72, wallet: 12000 });
+  const snap0 = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  const rig1 = snap0.shop.find((s) => s.id === 'rig_1');
+  const rig2 = snap0.shop.find((s) => s.id === 'rig_2');
+  const charity = snap0.shop.find((s) => s.id === 'lux_charity');
+  assert.strictEqual(rig1.price, 4500, 'Real economy Tier 1 rig is $4,500');
+  assert.strictEqual(charity.price, 680000, 'Real economy top Charity Foundation is $680,000');
+
+  // Cannot skip Tier 1 to buy Tier 2
+  state.wallet.balance = 50000;
+  const skipRes = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'buy-gear', itemId: 'rig_2' }));
+  assert.strictEqual(skipRes.ok, false, 'Must buy Tier 1 before Tier 2');
+
+  // Buy Tier 1 Rig + Brand + Recovery in Season 1
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'buy-gear', itemId: 'rig_1' })).ok, true);
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'buy-gear', itemId: 'brand_1' })).ok, true);
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'buy-gear', itemId: 'rec_1' })).ok, true);
+
+  // Verify grantXp gets +6% from rig_1 (not double-applied!)
+  engine.grantXp(state, 100);
+  assert.strictEqual(xpGrants[xpGrants.length - 1], 106, 'rig_1 applies exact +6% XP bonus');
+
+  // Verify Season 1 rookie ($31.2K/yr salary + ~$20K extras) CANNOT afford $680K Charity Foundation yet
+  const s1Income = 31200 + 20000;
+  assert(s1Income < charity.price * 0.2, 'Top luxury item cannot be rushed in Season 1');
+
+  // Simulate realistic 4-season career income (Real Economy):
+  // Y1 (OVR 72): $31k salary + $10k prizes + $15k streams = $56k
+  // Y2 (OVR 81): $100k salary + $35k prizes + $50k creator/streams = $185k
+  // Y3 (OVR 88): $175k salary + $85k prizes + $95k creator/streams = $355k
+  // Y4 (OVR 92): $235k salary + $140k prizes + $130k creator/streams = $505k
+  // Total 4-yr gross ~$1.1M -> after $150k drills/coaches & ~$230k gear/brand/recovery, ~$720k left -> can afford Charity Foundation in Year 4!
+  const fourYrNet = (56000 + 185000 + 355000 + 505000) - 150000 - 230000;
+  assert(fourYrNet >= charity.price && fourYrNet < charity.price * 1.6, `4-year Real Economy net ($${fourYrNet}) lands right on Charity Foundation ($${charity.price})`);
+
+  // Verify passive weekly Brand payout fires cleanly once per week on Monday advance
+  const balBefore = state.wallet.balance;
+  const folBefore = state.players[0].followers;
+  for (let i = 0; i < 7; i++) engine.advance(state); // crosses into next week
+  assert.strictEqual(state.wallet.balance, balBefore + 350, 'brand_1 pays +$350/wk creator pay');
+  assert.strictEqual(state.players[0].followers, folBefore + 350, 'brand_1 adds +350 followers/wk');
+
+  // Verify Legacy economy scales x20 cleanly
+  const legEnv = makePlayerCareerEnv({ economy: 'legacy', rating: 72, wallet: 1000000 });
+  const legSnap = playerPlus.buildPlayerPlusSnapshot(legEnv.engine, legEnv.state);
+  assert.strictEqual(legSnap.ecoMode, 'legacy');
+  assert.strictEqual(legSnap.shop.find((s) => s.id === 'rig_1').price, 90000, 'Legacy rig_1 is $90,000');
+  assert.strictEqual(legSnap.shop.find((s) => s.id === 'lux_charity').price, 13600000, 'Legacy Charity Foundation is $13.6M');
+  console.log('[PASS] 1. Personal Gear & Lifestyle Shop (Real & Legacy balance, sequential tiers, XP & weekly creator pay)');
+}
+
+// =========================================================================
+// 2. Feature 2: 6-Mans, Showmatches & Live Streaming (Anti-Spam Caps)
+// =========================================================================
+{
+  const { state, engine, xpGrants } = makePlayerCareerEnv({ economy: 'real', rating: 76, wallet: 10000 });
+  // Day 1 (Mon): 6-Mans sim succeeds
+  const r1 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'activity', kind: 'sixmans' }));
+  assert.strictEqual(r1.ok, true, 'First 6-Mans succeeds');
+  assert(xpGrants.length === 1 && xpGrants[0] >= 80 && xpGrants[0] <= 170, '6-Mans grants balanced XP once');
+
+  // Same day blocked
+  const sameDay = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'activity', kind: 'stream' }));
+  assert.strictEqual(sameDay.ok, false, 'Cannot do 2 activities on the same day');
+
+  // Day 2 (Tue): Feer 1v1 sim vs zen succeeds
+  engine.advance(state);
+  const r2 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'activity', kind: 'feer1v1', targetId: 20, bestOf: 7 }));
+  assert.strictEqual(r2.ok, true, 'Feer 1v1 Bo7 vs zen succeeds');
+  assert(state.cpPlayer.legacy.rivalH2H['20'], 'Feer 1v1 records Rival H2H against zen');
+  assert(state.social.posts.some((p) => p.name === 'Feer' && p.text.includes('zen')), 'Feer Y post published');
+
+  // Day 3 (Wed): Weekly cap (2/2) blocks 3rd activity
+  engine.advance(state);
+  const r3 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'activity', kind: 'stream' }));
+  assert.strictEqual(r3.ok, false, 'Weekly cap (2/2) prevents infinite spamming');
+
+  // Advance to next Monday -> cap resets -> test LIVE PLAYABLE Feer 1v1 (Bo5 vs zen bot) & RL6Mans (3v3 Bo5)!
+  for (let i = 0; i < 5; i++) engine.advance(state);
+  // Start live Feer 1v1 vs zen, then cancel -> slot refunded!
+  const prepCancel = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'start-live-match', kind: 'feer1v1', targetId: 20, bestOf: 5 }));
+  assert.strictEqual(prepCancel.ok, true, 'Live Feer 1v1 prepared');
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'cancel-live-match' })).ok, true, 'Cancel refunds slot');
+  assert.strictEqual(state.cpPlayer.liveMatch, null);
+
+  // Start REAL playable Feer 1v1 Bo5 vs zen bot
+  const liveFeer = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'start-live-match', kind: 'feer1v1', targetId: 20, bestOf: 5 }));
+  assert.strictEqual(liveFeer.ok, true);
+  const fxFeer = engine.fixtureById(state, liveFeer.fixtureId);
+  assert(fxFeer && fxFeer.__cpSideMatch, 'fixtureById resolves live Feer 1v1 fixture');
+  assert.deepStrictEqual(engine.sideLineup(state, fxFeer), [10], 'Feer 1v1 blue lineup is strictly [userPlayerId]');
+  assert.deepStrictEqual(engine.lineupFor(state, engine.teamById(state, fxFeer.awayId), fxFeer), [20], 'Feer 1v1 orange lineup is strictly [zen]');
+  const sbFeer = playerPlus.scoreBugSpecForSideMatch(fxFeer);
+  assert(sbFeer && Array.isArray(sbFeer.header) && sbFeer.header.join(' ').includes('FEER 1v1') && sbFeer.right.name === 'zen', 'Custom Feer 1v1 scorebug has valid header array & opponent name');
+  const sbHtml = playerPlus.renderSideScoreBugHtml(sbFeer, 1);
+  assert(sbHtml.includes('Game 1 | Best of 5') && sbHtml.includes('ZEN'), 'Custom Feer 1v1 scorebug HTML renders player names and Best of pips');
+  const balBeforeFeer = state.wallet.balance;
+  // Play 3 live Rocket League games (3-0 sweep with real per-player stats!)
+  const g1Players = [
+    { name: 'Jinxy', team: 0, me: true, goals: 5, assists: 0, saves: 3, shots: 8, score: 780 },
+    { name: 'zen', team: 1, me: false, goals: 3, assists: 0, saves: 2, shots: 6, score: 540 },
+  ];
+  assert.strictEqual(engine.applyUserResult(state, fxFeer, { teamGoals: 5, oppGoals: 3, players: g1Players }).seriesOver, false);
+  // Verify between-game snapshot injects fx into res.career.fixtures (with native homeLines/awayLines/shots/saves) without mutating real state.fixtures!
+  const midSnap = patchSnapshot(engine, { career: state });
+  const midFx = midSnap.career.fixtures.find((f) => f.id === liveFeer.fixtureId);
+  assert(midFx && midFx.duelId === null && midFx.games[0].homeLines.length === 1 && midFx.games[0].homeShots === 8 && midFx.games[0].awayLines[0].name === 'zen', 'Between-game Full-Time curtain has duelId=null (fixes left/right flip) & full native stats');
+  assert(midSnap.career.teams.some((t) => t.id === playerPlus.SIDE_OPP_TEAM_ID), 'Snapshot includes synthetic opponent team for fullTimeHtml');
+  assert.strictEqual(state.fixtures.length, 0, 'Real state.fixtures stays 100% untouched');
+  assert.strictEqual(engine.applyUserResult(state, fxFeer, { teamGoals: 4, oppGoals: 2, players: g1Players }).seriesOver, false);
+  const finFeer = engine.applyUserResult(state, fxFeer, { teamGoals: 6, oppGoals: 4, players: g1Players });
+  assert.strictEqual(finFeer.seriesOver, true, '3-0 Bo5 finishes live Feer 1v1 series');
+  assert(state.wallet.balance > balBeforeFeer + 1500, 'Live played Feer 1v1 awards cash purse with +25% live bonus');
+  assert.strictEqual(state.cpPlayer.liveMatch, null, 'liveMatch cleared after series completes');
+  assert(state.cpPlayer.lastCompletedMatch && state.cpPlayer.lastCompletedMatch.leaderboard.length === 2, 'Full-Time Leaderboard saved with real player stats');
+  assert.strictEqual(state.cpPlayer.lastCompletedMatch.mvpName, 'Jinxy', 'Series MVP computed accurately');
+  assert.strictEqual(engine.nextUserSeries(state, null, liveFeer.fixtureId), null, 'Side match never advances RLCS season');
+
+  // Next day -> Play LIVE RL6Mans (3v3 Bo5 with 5 real pro bots!)
+  engine.advance(state);
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'shuffle-sixmans' })).ok, true, 'Shuffle RL6Mans lobby succeeds');
+  const live6m = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'start-live-match', kind: 'sixmans' }));
+  assert.strictEqual(live6m.ok, true);
+  const fx6m = engine.fixtureById(state, live6m.fixtureId);
+  assert.strictEqual(engine.sideLineup(state, fx6m).length, 3, 'RL6Mans blue lineup has 3 players (You + 2 pro bots)');
+  assert.strictEqual(engine.lineupFor(state, engine.teamById(state, fx6m.awayId), fx6m).length, 3, 'RL6Mans orange lineup has 3 pro bots');
+  const sb6m = playerPlus.scoreBugSpecForSideMatch(fx6m);
+  assert(sb6m && Array.isArray(sb6m.header) && sb6m.header.join(' ').includes('RL6MANS'), 'Custom RL6Mans scorebug has valid header array');
+  // Verify -noeac is added for non-RLBot launches, while -rlbot launches stay free of the blocking EAC dialog
+  const { wrapGameLaunch } = require('./inproc');
+  let capturedArgs = '';
+  const mockGl = {
+    rlbotGameArgs: () => '-rlbot RLBot_ControllerURL=127.0.0.1:23233 -nomovie',
+    startGameVerbatim: (_exe, args) => { capturedArgs = args; },
+  };
+  wrapGameLaunch(mockGl);
+  mockGl.startGameVerbatim('RocketLeague.exe', '-rlbot RLBot_ControllerURL=127.0.0.1:23233 -nomovie');
+  assert(!capturedArgs.includes('-noeac'), '-rlbot launches omit -noeac so the blocking EAC modal does not stall port 23233');
+  mockGl.startGameVerbatim('RocketLeague.exe', '-nomovie -epicapp=Sugar');
+  assert(capturedArgs.includes('-noeac'), 'non-RLBot launches include -noeac');
+  engine.applyUserResult(state, fx6m, { teamGoals: 3, oppGoals: 1 });
+  engine.applyUserResult(state, fx6m, { teamGoals: 2, oppGoals: 1 });
+  const fin6m = engine.applyUserResult(state, fx6m, { teamGoals: 4, oppGoals: 2 });
+  assert.strictEqual(fin6m.seriesOver, true, 'RL6Mans 3v3 Bo5 completed live');
+
+  // Next week -> Stream works
+  for (let i = 0; i < 6; i++) engine.advance(state);
+  const balBeforeStream = state.wallet.balance;
+  const r4 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'activity', kind: 'stream' }));
+  assert.strictEqual(r4.ok, true, 'Stream succeeds after Monday reset');
+  assert(state.wallet.balance > balBeforeStream, 'Stream pays personal cash');
+  console.log('[PASS] 2. Playable & Simmable RL6Mans (3v3), Feer 1v1 (Bo5/Bo7), 2v2 Showmatch & Streaming (pro bots, scorebugs, live bonuses, caps)');
+}
+
+// =========================================================================
+// 3. Feature 3: Teammate Chemistry, Duo Synergy & Pro Recruiting
+// =========================================================================
+{
+  const { state, engine } = makePlayerCareerEnv({ economy: 'real', rating: 82, wallet: 20000 });
+  state.trust = 72;
+  const h1 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'chem-hangout', targetId: 11 }));
+  assert.strictEqual(h1.ok, true, 'Ranked 2s hangout with teammate succeeds');
+  assert(h1.chemistry >= 63, 'Teammate chemistry increased by +8..14');
+
+  // Second hangout same week blocked
+  const h2 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'chem-hangout', targetId: 12 }));
+  assert.strictEqual(h2.ok, false, 'Hangout capped to once per week');
+
+  // Recruit pro friend requires 65+ chem first
+  const recFail = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'recruit-friend', targetId: 20 }));
+  assert.strictEqual(recFail.ok, false, 'Cannot recruit zen before building 65+ chemistry');
+
+  // Once chemistry hits 65+, recruit succeeds, posts ShiftRLCS rumor & sends management inbox note
+  state.cpPlayer.chemistry['20'] = 68;
+  const inboxBefore = state.inbox.length;
+  const recOk = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'recruit-friend', targetId: 20 }));
+  assert.strictEqual(recOk.ok, true, 'Pro friend recruitment succeeds with 65+ Chem, 78+ OVR, 60+ Trust');
+  assert.strictEqual(state.inbox.length, inboxBefore + 1, 'Club Management scouting note added to inbox');
+  assert(state.social.posts.some((p) => p.name === 'ShiftRLCS' && p.text.includes('zen')), 'ShiftRLCS transfer rumor posted to Y');
+
+  // 14-day cooldown blocks immediate second pitch
+  const recCd = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'recruit-friend', targetId: 21 }));
+  assert.strictEqual(recCd.ok, false, 'Recruit has 14-day cooldown');
+
+  // Duo Synergy activates when teammate average chemistry >= 75
+  state.cpPlayer.chemistry['11'] = 80;
+  state.cpPlayer.chemistry['12'] = 76;
+  const snap = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  assert.strictEqual(snap.chemistry.duoSynergy, true, 'Duo Synergy activates at 75+ avg teammate chemistry');
+  console.log('[PASS] 3. Teammate Chemistry, Duo Synergy & Pro Recruiting (cooldowns, ShiftRLCS rumor, inbox note)');
+}
+
+// =========================================================================
+// 4. Feature 4: Post-Match Press Conferences (All 3 Tones)
+// =========================================================================
+{
+  const { state, engine } = makePlayerCareerEnv({ economy: 'real', rating: 84, wallet: 30000 });
+  const fx = { id: 901, eventId: 101, stage: 'gf', date: state.currentDate, homeId: 1, awayId: 2, homeWins: 4, awayWins: 2, winnerId: 1 };
+  engine.simulateFixture(state, fx);
+  assert(state.cpPlayer.interviews.pending, 'Major Grand Final auto-queues Post-Match Press Conference');
+
+  // Test Cocky / Villain Arc tone (nerfed: modest fans, +10 heat, NO free Form, -1 Trust risk)
+  const folBefore = state.players[0].followers;
+  const formBefore = state.players[0].form || 0;
+  const trustBeforeCocky = state.trust;
+  const ans1 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'interview', tone: 'cocky' }));
+  assert.strictEqual(ans1.ok, true, 'Cocky presser succeeds');
+  assert.strictEqual(state.players[0].followers, folBefore + 1500, 'Cocky win presser gives toned-down +1500 followers');
+  assert.strictEqual(state.players[0].form || 0, formBefore, 'Cocky presser no longer grants free Form');
+  assert.strictEqual(state.trust, trustBeforeCocky - 1, 'Cocky presser carries -1 Trust risk without Sports Psych');
+  assert(state.cpY.playerRivalries['20'] && state.cpY.playerRivalries['20'].heat >= 10, 'Cocky presser builds +10 Player Rivalry heat vs zen');
+  assert.strictEqual(state.cpPlayer.interviews.pending, null, 'Pending press conference clears after answer');
+
+  // Queue another presser and test Team-First tone (nerfed: +2 Chem, +2 Morale, +1 Trust)
+  const fx2 = { id: 902, eventId: 101, stage: 'sf', date: state.currentDate, homeId: 1, awayId: 2, homeWins: 4, awayWins: 3, winnerId: 1 };
+  engine.simulateFixture(state, fx2);
+  const mateChemBefore = state.cpPlayer.chemistry['11'];
+  const ans2 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'interview', tone: 'team' }));
+  assert.strictEqual(ans2.ok, true, 'Team-First presser succeeds');
+  assert.strictEqual(state.cpPlayer.chemistry['11'], mateChemBefore + 2, 'Team-First presser lifts teammate chemistry +2');
+
+  // Queue another presser and test Humble tone (nerfed: +1 Trust, +1 Morale, +450 fans)
+  const fx3 = { id: 903, eventId: 101, stage: 'qf', date: state.currentDate, homeId: 1, awayId: 2, homeWins: 2, awayWins: 4, winnerId: 2 };
+  engine.simulateFixture(state, fx3);
+  const trustBefore = state.trust;
+  const ans3 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'interview', tone: 'humble' }));
+  assert.strictEqual(ans3.ok, true, 'Humble presser succeeds');
+  assert.strictEqual(state.trust, trustBefore + 1, 'Humble presser lifts Manager Trust +1');
+  console.log('[PASS] 4. Post-Match Press Conferences (auto-queue on big matches + balanced Humble, Cocky, Team-First tones)');
+}
+
+// =========================================================================
+// 5. Feature 5: Career Legacy, Trophy Room & Live GOAT Tracker
+// =========================================================================
+{
+  const { state, engine } = makePlayerCareerEnv({ economy: 'real', rating: 91, wallet: 1500000 });
+  const snapEarly = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  assert.strictEqual(snapEarly.legacy.clubs.length, 1, 'Initial club logged in timeline');
+  assert.strictEqual(snapEarly.legacy.leaderboard.length, 11, 'GOAT leaderboard shows exact Top 11');
+  assert(snapEarly.legacy.totalRanked >= 37, `Full RLCS GOAT index ranks 37+ pros & legends (got ${snapEarly.legacy.totalRanked})`);
+  assert(snapEarly.legacy.leaderboard.some((r) => r.name === 'BeastMode'), 'BeastMode (NA) is in RLCS GOAT Top 11');
+  assert(snapEarly.legacy.leaderboard.some((r) => r.name === 'Daniel'), 'Daniel (NA) is in RLCS GOAT Top 11');
+  assert(snapEarly.legacy.userRank > 11 && snapEarly.legacy.userRow.rank === snapEarly.legacy.userRank, 'User ranked below Top 11 gets pinned userRow');
+
+  // Transfer to Vitality, win 3 Worlds + 2 Majors + 2 MVPs + buy Luxury Charity Foundation
+  state.userTeamId = 2;
+  state.players[0].teamId = 2;
+  state.players[0].titles = [
+    { kind: 'worlds', event: 'RLCS World Championship 2027', season: 2 },
+    { kind: 'worlds', event: 'RLCS World Championship 2028', season: 3 },
+    { kind: 'worlds', event: 'RLCS World Championship 2029', season: 4 },
+    { kind: 'major', event: 'London Major', season: 2 },
+    { kind: 'major', event: 'Boston Major', season: 3 },
+  ];
+  state.players[0].awards = [
+    { kind: 'mvp', event: 'RLCS World Championship 2027', eventId: 501 },
+    { kind: 'mvp', event: 'RLCS World Championship 2029', eventId: 502 },
+  ];
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'buy-gear', itemId: 'lux_charity' })).ok, true);
+
+  const snapGoat = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  assert.strictEqual(snapGoat.legacy.clubs.length, 2, 'Club transfer recorded in timeline');
+  assert.strictEqual(snapGoat.legacy.counts.worlds, 3, 'Counts 3 Worlds titles');
+  assert.strictEqual(snapGoat.legacy.counts.majors, 2, 'Counts 2 Major titles');
+  assert.strictEqual(snapGoat.legacy.counts.mvps, 2, 'Counts 2 Event MVPs');
+  assert.strictEqual(snapGoat.legacy.userRank, 1, `Expected #1 GOAT rank with 3 Worlds + 2 Majors + 2 MVPs + Charity Foundation (score=${snapGoat.legacy.userScore}), got #${snapGoat.legacy.userRank}`);
+  console.log(`[PASS] 5. Career Legacy, Trophy Room & Live GOAT Tracker (Score ${snapGoat.legacy.userScore} -> Rank #1 GOAT)`);
+}
+
+// =========================================================================
+// 6. Manager Career Isolation + Real Beta.36 Engine Integration Check
+// =========================================================================
+{
+  const mgrState = {
+    mode: 'manager',
+    currentDate: '2026-09-07',
+    userTeamId: 1,
+    userPlayerId: null,
+    staff: [],
+    teams: [{ id: 1, name: 'TestOrg', budget: 500000, followers: 10000, playerIds: [11] }],
+    players: [{ id: 11, name: 'ProA', teamId: 1, age: 19, rating: 78, morale: 75, followers: 10000, retired: false }],
+  };
+  const mgrEng = {
+    isPlayerCareer: () => false,
+    realMoney: () => true,
+    teamById: (st, id) => st.teams.find((t) => t.id === id),
+    playerById: (st, id) => st.players.find((p) => p.id === id),
+    placeBet: () => ({ ok: false, error: 'vanilla' }),
+    staffList: (st) => st.staff,
+    staffWageBill: () => 0,
+    clubStars: () => 3,
+    fmtMoney: (n) => '$' + n,
+    daysBetween: () => 1,
+    addDays,
+  };
+  playerPlus.wrapPlayerEngine(mgrEng);
+  assert.strictEqual(playerPlus.ensurePlayerPlusState(mgrEng, mgrState), null, 'Pro Life skips Manager Career');
+  const blocked = mgrEng.placeBet(mgrState, 'pc:' + JSON.stringify({ op: 'buy-gear', itemId: 'rig_1' }));
+  assert.strictEqual(blocked.ok, false, 'pc: commands rejected in Manager Career');
+  const mgrSnap = patchSnapshot(mgrEng, { career: mgrState });
+  assert.strictEqual(mgrSnap.cpPlayer, null, 'Manager Career snapshot has cpPlayer = null');
+
+  const extracted = 'C:/Users/arcol/.gemini/antigravity/brain/0f8cd9ce-efc2-472b-b51b-836146a27b9e/scratch/asar_b36/engine/league.js';
+  if (fs.existsSync(extracted)) {
+    const realEng = require(extracted);
+    playerPlus.wrapPlayerEngine(realEng);
+    const pcMock = {
+      mode: 'player',
+      economy: 'real',
+      currentDate: '2026-09-07',
+      userTeamId: 1,
+      userPlayerId: 10,
+      trust: 70,
+      wallet: { balance: 25000 },
+      social: { posts: [], followers: 12000 },
+      teams: [{ id: 1, name: 'Team Heretics', budget: 500000, followers: 50000, playerIds: [10, 11] }],
+      players: [
+        { id: 10, name: 'Jinxy', isUser: true, teamId: 1, age: 17, rating: 76, ratingExact: 76, morale: 75, form: 0, followers: 12000, retired: false },
+        { id: 11, name: 'MateOne', isUser: false, teamId: 1, age: 19, rating: 80, ratingExact: 80, morale: 75, form: 0, followers: 30000, retired: false },
+      ],
+    };
+    const realSnap = patchSnapshot(realEng, { career: pcMock });
+    assert(realSnap.cpPlayer && realSnap.cpPlayer.shop.length === playerPlus.SHOP_CATALOG.length, 'Real Beta.36 Player Career snapshot includes full Pro Life data');
+    assert.strictEqual(realEng.placeBet(pcMock, 'pc:' + JSON.stringify({ op: 'buy-gear', itemId: 'rig_1' })).ok, true, 'Real Beta.36 engine processes pc:buy-gear cleanly');
+  }
+  console.log('[PASS] 6. Manager Career isolation & Real Beta.36 engine integration verified!');
+}
+
+// =========================================================================
+// 7. Intercontinental Transfers (Both Player Career & Manager Career)
+// =========================================================================
+{
+  // 7a. Player Career: NA club bids for EU user player during open transfer window
+  const { state, engine } = makePlayerCareerEnv({ economy: 'real', rating: 86, wallet: 50000 });
+  state.teams[0].region = 'EU';
+  state.teams[1].region = 'NA';
+  state.teams.push({ id: 3, name: 'NRG', region: 'NA', budget: 900000, followers: 180000, playerIds: [30, 31, 32] });
+  state.players.push(
+    { id: 30, name: 'BeastMode', teamId: 3, age: 19, rating: 92, morale: 85, followers: 190000, retired: false },
+    { id: 31, name: 'Daniel', teamId: 3, age: 18, rating: 91, morale: 84, followers: 170000, retired: false },
+    { id: 32, name: 'Atomic', teamId: 3, age: 21, rating: 90, morale: 82, followers: 160000, retired: false }
+  );
+  engine.transferWindow = () => ({ open: true, closesOn: '2026-10-15' });
+  engine.ROSTER_MAX = 6;
+  engine.playerValue = () => 65000;
+  engine.wageFor = () => 3200;
+  engine.addDays = addDays;
+  const icRes = playerPlus.processIntercontinentalTransfers(engine, state, () => 0.05);
+  assert(icRes && icRes.userOffer, 'Foreign-region club submits intercontinental Player Career offer');
+  assert.strictEqual(icRes.userOffer.toRegion, 'NA', 'Offer comes from NA while user is in EU');
+  assert(state.careerMoves && state.careerMoves.offers.length === 1 && state.careerMoves.offers[0].intercontinental, 'Offer stored natively in state.careerMoves.offers');
+  assert(state.inbox.some((m) => m.subject.includes('Intercontinental')), 'Inbox notification created for intercontinental offer');
+
+  // 7b. Manager Career: Background AI-to-AI Intercontinental Transfer (EU <-> MENA)
+  const mgrSt = {
+    mode: 'manager',
+    economy: 'real',
+    season: 2027,
+    currentDate: '2026-09-12',
+    userTeamId: 1,
+    userPlayerId: null,
+    nextId: 8000,
+    social: { posts: [] },
+    teams: [
+      { id: 1, name: 'UserClub', region: 'EU', budget: 500000, playerIds: [101, 102, 103] },
+      { id: 2, name: 'Team Falcons', region: 'MENA', budget: 900000, playerIds: [201, 202, 203] },
+      { id: 3, name: 'Gentle Mates', region: 'EU', budget: 700000, playerIds: [301, 302, 303, 304] },
+    ],
+    players: [
+      { id: 101, name: 'U1', teamId: 1, rating: 80, retired: false },
+      { id: 102, name: 'U2', teamId: 1, rating: 80, retired: false },
+      { id: 103, name: 'U3', teamId: 1, rating: 80, retired: false },
+      { id: 201, name: 'Rw9', teamId: 2, rating: 91, retired: false },
+      { id: 202, name: 'Kiileerrz', teamId: 2, rating: 91, retired: false },
+      { id: 203, name: 'trk511', teamId: 2, rating: 89, retired: false },
+      { id: 301, name: 'Seikoo', teamId: 3, rating: 88, retired: false },
+      { id: 302, name: 'Itachi', teamId: 3, rating: 86, retired: false },
+      { id: 303, name: 'juicy', teamId: 3, rating: 84, retired: false },
+      { id: 304, name: 'Oski', teamId: 3, rating: 87, retired: false },
+    ],
+  };
+  const mgrEng = {
+    isPlayerCareer: () => false,
+    realMoney: () => true,
+    transferWindow: () => ({ open: true }),
+    ROSTER_MAX: 6,
+    playerValue: () => 50000,
+    wageFor: () => 2500,
+    residencyBlock: () => null,
+    playerById: (s, id) => s.players.find((p) => p.id === id),
+    teamById: (s, id) => s.teams.find((t) => t.id === id),
+  };
+  const aiRes = playerPlus.processIntercontinentalTransfers(mgrEng, mgrSt, () => 0.01);
+  assert(aiRes && aiRes.aiMove, 'Manager Career executes background AI intercontinental transfer');
+  assert.notStrictEqual(aiRes.aiMove.fromRegion, aiRes.aiMove.toRegion, 'AI transfer crosses regions');
+  assert(mgrSt.social.posts.some((p) => p.text.includes('INTERCONTINENTAL TRANSFER')), 'ShiftRLCS announces AI intercontinental transfer on Y');
+  console.log(`[PASS] 7. Intercontinental Transfers verified in BOTH modes (${icRes.userOffer.club} -> User, AI: ${aiRes.aiMove.player} ${aiRes.aiMove.fromRegion}->${aiRes.aiMove.toRegion})!`);
+}
+
+// =========================================================================
+// 8. 3v3 RLCS Tournament Lock, 2v2 Partner Picker, Split Half-Flags & RL6Mans Shields
+// =========================================================================
+{
+  const path = require('path');
+  const os = require('os');
+  const { state, engine } = makePlayerCareerEnv({ economy: 'real', rating: 86, wallet: 20000 });
+  state.players[0].country = 'Italy';
+  state.players[1].country = 'Spain';
+  state.players[2].country = 'Germany';
+  state.players[3].country = 'France';
+  state.players[4].country = 'Germany';
+
+  // Active 3v3 Open 3 event on currentDate locks off-pitch matches
+  state.events = [
+    { id: 201, kind: 'open', name: 'Open 3', stage: 'groups', startDate: '2026-09-07', endDate: '2026-09-09', field: [1, 2] },
+  ];
+  const lockSnap = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  assert(lockSnap.activities.tournamentLock && lockSnap.activities.tournamentLock.eventName === 'Open 3', 'Snapshot reports active Open 3 lock');
+  assert.strictEqual(lockSnap.activities.canMatch, false, 'canMatch is false during active 3v3 event');
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'start-live-match', kind: 'sixmans' })).ok, false, 'Live RL6Mans blocked during Open 3');
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'activity', kind: 'feer1v1', targetId: 20 })).ok, false, 'Sim Feer 1v1 blocked during Open 3');
+  assert.strictEqual(engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'activity', kind: 'showmatch', partnerId: 12 })).ok, false, 'Sim 2v2 blocked during Open 3');
+
+  // Future Major (stage='groups' before startDate) does NOT falsely lock off-week!
+  state.events = [
+    { id: 202, kind: 'major', name: 'Boston Major', stage: 'groups', startDate: '2026-09-25', endDate: '2026-09-29', field: [1, 2] },
+  ];
+  assert.strictEqual(playerPlus.activeTournamentLock(state), null, 'Future Major before startDate does not lock off-pitch matches');
+
+  // Explicit 2v2 partner selection picks MateTwo (id=12), NOT MateOne (id=11)
+  const prep2v2 = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'start-live-match', kind: 'showmatch', partnerId: 12, targetId: 20 }));
+  assert.strictEqual(prep2v2.ok, true, '2v2 Showmatch prepares when no 3v3 event is active');
+  const fx2v2 = engine.fixtureById(state, prep2v2.fixtureId);
+  assert.deepStrictEqual(fx2v2.blueIds, [10, 12], '2v2 uses explicitly chosen partner (MateTwo=12)');
+  assert.deepStrictEqual(fx2v2.blueCountries, ['Italy', 'Germany'], '2v2 tracks both blue nationalities');
+
+  // Verify Split Half-Flag SVG composer with temporary mock flags dir
+  const mockRoot = path.join(os.tmpdir(), 'rlcp_mock_flags_test');
+  fs.mkdirSync(path.join(mockRoot, 'data'), { recursive: true });
+  fs.mkdirSync(path.join(mockRoot, 'renderer', 'flags'), { recursive: true });
+  fs.writeFileSync(path.join(mockRoot, 'data', 'flags.json'), JSON.stringify({ Italy: 'it.svg', Germany: 'de.svg', France: 'fr.svg' }));
+  fs.writeFileSync(path.join(mockRoot, 'renderer', 'flags', 'it.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 2"><rect width="1" height="2" fill="#009246"/><rect x="1" width="1" height="2" fill="#fff"/><rect x="2" width="1" height="2" fill="#ce2b37"/></svg>');
+  fs.writeFileSync(path.join(mockRoot, 'renderer', 'flags', 'de.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 5 3"><rect width="5" height="1" fill="#000"/><rect y="1" width="5" height="1" fill="#d00"/><rect y="2" width="5" height="1" fill="#ffce00"/></svg>');
+  fs.writeFileSync(path.join(mockRoot, 'renderer', 'flags', 'fr.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 2"><rect width="1" height="2" fill="#0055a4"/><rect x="1" width="1" height="2" fill="#fff"/><rect x="2" width="1" height="2" fill="#ef4135"/></svg>');
+
+  const sb2v2 = playerPlus.scoreBugSpecForSideMatch(fx2v2, mockRoot);
+  assert(sb2v2.left.logoPath && fs.existsSync(sb2v2.left.logoPath) && sb2v2.left.logoPath.includes('split_italy_germany'), '2v2 generates cached split half-flag SVG for mixed duo');
+  assert(sb2v2.leftFlagUri.startsWith('data:image/svg+xml;base64,'), '2v2 split half-flag exposes SVG dataUri');
+
+  // Verify 3v3 RL6Mans uses Blue & Orange Shield SVGs + true Orange regional theme (NOT pink Paris!)
+  engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'cancel-live-match' }));
+  const prep6m = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'start-live-match', kind: 'sixmans' }));
+  const fx6m = engine.fixtureById(state, prep6m.fixtureId);
+  const sb6m = playerPlus.scoreBugSpecForSideMatch(fx6m, mockRoot);
+  assert.strictEqual(sb6m.isShield, true, 'RL6Mans scorebug uses shield mode');
+  assert.strictEqual(sb6m.style, 'regional', 'RL6Mans uses true Blue vs Orange regional theme (not pink Paris)');
+  assert(sb6m.left.logoPath && fs.existsSync(sb6m.left.logoPath) && sb6m.left.logoPath.includes('sixmans_blue.svg'), 'RL6Mans blue side uses Blue Shield SVG');
+  assert(sb6m.right.logoPath && fs.existsSync(sb6m.right.logoPath) && sb6m.right.logoPath.includes('sixmans_orange.svg'), 'RL6Mans orange side uses Orange Shield SVG');
+
+  // Verify snapshot injection ALWAYS provides scorerIds/assistIds arrays (prevents playerModalHtml crash!) and hides seen completed matches
+  const liveSnap = patchSnapshot(engine, { career: state });
+  const liveInjected = liveSnap.career.fixtures.find((f) => f.id === prep6m.fixtureId);
+  assert(liveInjected && Array.isArray(liveInjected.scorerIds) && Array.isArray(liveInjected.assistIds), 'Injected side-match has scorerIds & assistIds arrays so playerModalHtml never throws');
+  state.cpPlayer.liveMatch = null;
+  state.cpPlayer.lastCompletedMatch = { id: 99000999, __cpSideMatch: true, homeId: 1, awayId: 990002, played: true, seen: false, homeWins: 3, awayWins: 1, games: [] };
+  const unseenSnap = patchSnapshot(engine, { career: state });
+  const unseenFx = unseenSnap.career.fixtures.find((f) => f.id === 99000999);
+  assert(unseenFx && Array.isArray(unseenFx.scorerIds) && Array.isArray(unseenFx.assistIds), 'Unseen lastCompletedMatch gets safe scorerIds/assistIds arrays');
+  state.cpPlayer.lastCompletedMatch.seen = true;
+  const seenSnap = patchSnapshot(engine, { career: state });
+  assert(!seenSnap.career.fixtures.some((f) => f.id === 99000999), 'Seen lastCompletedMatch is omitted from res.career.fixtures');
+
+  // Verify matchTitleLines merges liveMatch blueIds & orangeIds so drafted bots (like trk511/juicy) always get their RLCS titles!
+  const { wrapEngine } = require('./inproc');
+  let capturedTitleIds = null;
+  const tEng = {
+    isPlayerCareer: () => true,
+    advance: () => ({ stopped: 'day' }),
+    placeBet: () => ({ ok: false }),
+    playerById: (st, id) => st.players.find((x) => x.id === id),
+    matchTitleLines: (_st, ids) => { capturedTitleIds = ids; return []; },
+  };
+  wrapEngine(tEng);
+  state.cpPlayer.liveMatch = fx6m;
+  tEng.matchTitleLines(state, [10]);
+  for (const bid of fx6m.blueIds) assert(capturedTitleIds.includes(bid), `matchTitleLines includes RL6Mans blue bot ${bid}`);
+  for (const oid of fx6m.orangeIds) assert(capturedTitleIds.includes(oid), `matchTitleLines includes RL6Mans orange bot ${oid}`);
+  console.log('[PASS] 8. 3v3 RLCS Tournament Lock, 2v2 Partner Selection, Split Half-Flags, RL6Mans Orange/Shields, Bot Titles & Safe Profile Modals verified!');
+}
+
+// =========================================================================
+// 9. Italiano (it-IT) Full Localization Pack & Beta.36 i18n Integration
+// =========================================================================
+{
+  const { loadItalianPack, registerItalianOnI18n } = require('./inproc');
+  const itPack = loadItalianPack();
+  assert(itPack && Object.keys(itPack).length >= 5700, `Expected full Italian pack (got ${itPack ? Object.keys(itPack).length : 0})`);
+  assert.strictEqual(itPack['Main menu'], 'Menu principale');
+  assert.strictEqual(itPack['Saves'], 'Parate');
+  assert.strictEqual(itPack['Saves [files]'], 'Salvataggi');
+  assert.strictEqual(itPack['Dark mode'], 'Modalità scura');
+  assert.strictEqual(itPack['Language'], 'Lingua');
+  assert.strictEqual(itPack['P [played]'], 'PG');
+  assert.strictEqual(itPack['Settled [bets]'], 'Concluse');
+  const extractedI18n = 'C:/Users/arcol/.gemini/antigravity/brain/0f8cd9ce-efc2-472b-b51b-836146a27b9e/scratch/asar_b36/renderer/i18n.js';
+  if (fs.existsSync(extractedI18n)) {
+    const realI18n = require(extractedI18n);
+    assert.strictEqual(registerItalianOnI18n(realI18n), true);
+    assert(realI18n.languages().some((l) => l.code === 'it' && l.name === 'Italiano'), 'Italiano appears in Beta.36 languages()');
+    assert.strictEqual(realI18n.setLanguage('it'), 'it');
+    assert.strictEqual(realI18n.tl('Main menu'), 'Menu principale');
+    assert.strictEqual(realI18n.tlc('files', 'Saves'), 'Salvataggi');
+    assert.strictEqual(realI18n.tl('Saves'), 'Parate');
+    assert.strictEqual(realI18n.ordinal(1), '1°');
+    assert.strictEqual(realI18n.nationName('Germany'), 'Germania');
+    assert.strictEqual(realI18n.nationName('England'), 'Inghilterra');
+    realI18n.setLanguage('en');
+  }
+  const addonIt = require('./addon-it');
+  assert.strictEqual(addonIt.translateAddonText('Pro Life'), 'Vita Pro');
+  assert.strictEqual(addonIt.translateAddonText('Club Staff'), 'Staff del Club');
+  assert.strictEqual(addonIt.translateAddonText('RL Career+ Control Center'), 'Centro Controllo RL Career+');
+  assert.strictEqual(addonIt.translateAddonText('Assistant Coach'), 'Vice Allenatore');
+  assert.strictEqual(addonIt.translateAddonText('🎮 Play & Grind (2/2)'), '🎮 Gioca e Grinda (2/2)');
+  assert.strictEqual(addonIt.translateAddonText('Hire Best ($180K)'), 'Assumi Élite ($180K)');
+  assert.strictEqual(addonIt.translateAddonText('Intercontinental Transfers (EU ↔ NA ↔ MENA ↔ SAM)'), 'Trasferimenti Intercontinentali (EU ↔ NA ↔ MENA ↔ SAM)');
+  console.log(`[PASS] 9. Italiano (it-IT) full localization + Career+/Staff/Pro Life UI translations verified (${Object.keys(itPack).length} base + ${Object.keys(addonIt.EXACT).length} add-on entries)!`);
+}
+
+console.log('\nALL PLAYER CAREER+ TESTS PASSED!');

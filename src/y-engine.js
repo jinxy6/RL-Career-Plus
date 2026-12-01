@@ -7,103 +7,165 @@ const CLIPS_ROOT = path.join(__dirname, 'clips');
 
 const PLAY_TEMPLATES = {
   goal: [
-    { move: 'CEILING DOUBLE TAP',  speedMin: 108, speedMax: 132, clock: '0:00 OT',  lines: [
-      '{winner} with an UNREAL {speed} KPH {move} right on {loser}\'s head 💀 {oppHandle} just uninstalled',
-      'SOMEONE CHECK {oppHandle}\'S ANKLES!! {player} hits a {speed} KPH {move} in {event}!! 🔥',
-      '{player} just ended {loser}\'s entire season with a {speed} KPH {move}. Disgusting. #{tag}',
-      'Nah {player} needs to be drug-tested for that {speed} KPH {move} vs {loser} 😭 #{tag}',
-      'Call the police — {player} just committed a robbery with a {speed} KPH {move} in {event} 🚨',
-    ]},
-    { move: 'FLIP RESET MUSTY',    speedMin: 112, speedMax: 138, clock: '1:14',     lines: [
-      'NO WAY {player} JUST HIT A {speed} KPH {move} AGAINST {loser} IN {event} 😭🔥',
-      '{oppHandle} left the whole net open trying to pre-jump that {move} — {player} is HIM.',
-      'Clip of the tournament?? {player} ({winner}) buries a {speed} KPH {move} vs {loser}! #{tag}',
-      'Bro hit a {speed} KPH {move} in an official {event} match like it\'s Freeplay 💀 {player} is unreal',
-      '{loser}\'s defense just got sent to the shadow realm by {player}\'s {move} 🔥',
-    ]},
-    { move: 'PSYCHO REDIRECT',     speedMin: 118, speedMax: 146, clock: '0:12',     lines: [
-      '{speed} KPH {move} WITH 12 SECONDS LEFT!! {player} HAS ICE IN HIS VEINS 🧊 #{tag}',
-      'Nah {loser} actually got clipped on LAN 💀 {player} {speed} KPH {move} in {event}',
-      'HOW DO YOU EVEN READ THAT ANGLE?! {player} slaps a {speed} KPH {move} past {loser}!! 😱',
-      'Geometry professor {player} just calculated a {speed} KPH {move} straight into {loser}\'s top bins 🎯',
-    ]},
-    { move: 'ZERO-SECOND EQUALIZER', speedMin: 98, speedMax: 124, clock: '0:00',   lines: [
-      '0:00 ON THE CLOCK AND {player} KEEPS IT UP FOR THE {move}!! {event} CINEMA!! 🎬',
-      '{oppHandle} thought it was over 😭 {player} keeps the ball alive at 0:00 vs {loser}!',
-      'THIS IS ROCKET LEAGUE!! {player} scores at 0:00 against {loser} to force overtime!! #{tag}',
-      '{loser} already took their hands off the controller and {player} punished them at 0:00 💀',
-    ]},
-    { move: 'AIR DRIBBLE BUMP',    speedMin: 86, speedMax: 109, clock: '0:38',     lines: [
-      '{player} literally carried the ball AND {oppHandle} into the net 💀 {move} in {event}!',
-      'Pure disrespect from {player} — bumped {oppHandle} off the goal line and walked it in 😭 #{tag}',
-      '{winner} bullying {loser} with a textbook {move}. Zero counterplay. 🔥',
-      'Someone check {oppHandle}\'s monitor after that {move} by {player} 💀',
-    ]},
-    { move: 'PINCH FROM OWN HALF', speedMin: 136, speedMax: 168, clock: '2:11',     lines: [
-      '{speed} KPH CROSS-MAP {move}!! {loser} DIDN\'T EVEN HAVE TIME TO BLINK 🤯 #{tag}',
-      'A {speed} KPH LASER FROM {player}!! You could hear that goal explosion in another continent 🔥',
-      'Absolute rocket from {player} ({winner}) — {speed} KPH {move} leaves {loser} frozen 💀',
-    ]},
-    { move: 'BREEZI FLICK TOP BINS', speedMin: 106, speedMax: 129, clock: '1:47',   lines: [
-      'HE HIT A {move} IN {event}?! {player} is treating {loser} like ranked 2s 😭🔥',
-      '{speed} KPH {move} right over {oppHandle}\'s head!! Put {player} in the Hall of Fame already 👑',
-      '{loser} got styled on in front of 100k viewers 💀 {player} {move} #{tag}',
-    ]},
-    { move: 'ZERO-BOOST FAKE',     speedMin: 58,  speedMax: 79,  clock: '0:27',     lines: [
-      '{player} HAD ZERO BOOST AND STILL SENT ALL THREE {loser} PLAYERS FLYING 💀😂',
-      'BOTH DEFENDERS FLEW INTO THE BACK WALL!! {player} with the filthiest {move} of {event} 😭',
-      'Mind games level 999: {player} doesn\'t even touch the ball and {oppHandle} backflips into orbit 💀',
-    ]},
+    {
+      move: 'CEILING DOUBLE TAP', speedMin: 108, speedMax: 132, clock: '0:00 OT', lines: [
+        '{winner} with an UNREAL {speed} KPH {move} right on {loser}\'s head 💀 {oppHandle} just uninstalled',
+        'SOMEONE CHECK {oppHandle}\'S ANKLES!! {player} hits a {speed} KPH {move} in {event}!! 🔥',
+        '{player} just ended {loser}\'s entire season with a {speed} KPH {move}. Disgusting. #{tag}',
+        'Nah {player} needs to be drug-tested for that {speed} KPH {move} vs {loser} 😭 #{tag}',
+        'Call the police — {player} just committed a robbery with a {speed} KPH {move} in {event} 🚨',
+      ]
+    },
+    {
+      move: 'FLIP RESET MUSTY', speedMin: 112, speedMax: 138, clock: '1:14', lines: [
+        'NO WAY {player} JUST HIT A {speed} KPH {move} AGAINST {loser} IN {event} 😭🔥',
+        '{oppHandle} left the whole net open trying to pre-jump that {move} — {player} is HIM.',
+        'Clip of the tournament?? {player} ({winner}) buries a {speed} KPH {move} vs {loser}! #{tag}',
+        'Bro hit a {speed} KPH {move} in an official {event} match like it\'s Freeplay 💀 {player} is unreal',
+        '{loser}\'s defense just got sent to the shadow realm by {player}\'s {move} 🔥',
+      ]
+    },
+    {
+      move: 'PSYCHO REDIRECT', speedMin: 118, speedMax: 146, clock: '0:12', lines: [
+        '{speed} KPH {move} WITH 12 SECONDS LEFT!! {player} HAS ICE IN HIS VEINS 🧊 #{tag}',
+        'Nah {loser} actually got clipped on LAN 💀 {player} {speed} KPH {move} in {event}',
+        'HOW DO YOU EVEN READ THAT ANGLE?! {player} slaps a {speed} KPH {move} past {loser}!! 😱',
+        'Geometry professor {player} just calculated a {speed} KPH {move} straight into {loser}\'s top bins 🎯',
+      ]
+    },
+    {
+      move: 'ZERO-SECOND EQUALIZER', speedMin: 98, speedMax: 124, clock: '0:00', lines: [
+        '0:00 ON THE CLOCK AND {player} KEEPS IT UP FOR THE {move}!! {event} CINEMA!! 🎬',
+        '{oppHandle} thought it was over 😭 {player} keeps the ball alive at 0:00 vs {loser}!',
+        'THIS IS ROCKET LEAGUE!! {player} scores at 0:00 against {loser} to force overtime!! #{tag}',
+        '{loser} already took their hands off the controller and {player} punished them at 0:00 💀',
+      ]
+    },
+    {
+      move: 'AIR DRIBBLE BUMP', speedMin: 86, speedMax: 109, clock: '0:38', lines: [
+        '{player} literally carried the ball AND {oppHandle} into the net 💀 {move} in {event}!',
+        'Pure disrespect from {player} — bumped {oppHandle} off the goal line and walked it in 😭 #{tag}',
+        '{winner} bullying {loser} with a textbook {move}. Zero counterplay. 🔥',
+        'Someone check {oppHandle}\'s monitor after that {move} by {player} 💀',
+      ]
+    },
+    {
+      move: 'PINCH FROM OWN HALF', speedMin: 136, speedMax: 168, clock: '2:11', lines: [
+        '{speed} KPH CROSS-MAP {move}!! {loser} DIDN\'T EVEN HAVE TIME TO BLINK 🤯 #{tag}',
+        'A {speed} KPH LASER FROM {player}!! You could hear that goal explosion in another continent 🔥',
+        'Absolute rocket from {player} ({winner}) — {speed} KPH {move} leaves {loser} frozen 💀',
+      ]
+    },
+    {
+      move: 'BREEZI FLICK TOP BINS', speedMin: 106, speedMax: 129, clock: '1:47', lines: [
+        'HE HIT A {move} IN {event}?! {player} is treating {loser} like ranked 2s 😭🔥',
+        '{speed} KPH {move} right over {oppHandle}\'s head!! Put {player} in the Hall of Fame already 👑',
+        '{loser} got styled on in front of 100k viewers 💀 {player} {move} #{tag}',
+      ]
+    },
+    {
+      move: 'ZERO-BOOST FAKE', speedMin: 58, speedMax: 79, clock: '0:27', lines: [
+        '{player} HAD ZERO BOOST AND STILL SENT ALL THREE {loser} PLAYERS FLYING 💀😂',
+        'BOTH DEFENDERS FLEW INTO THE BACK WALL!! {player} with the filthiest {move} of {event} 😭',
+        'Mind games level 999: {player} doesn\'t even touch the ball and {oppHandle} backflips into orbit 💀',
+      ]
+    },
   ],
   whiff: [
-    { move: 'OPEN NET CROSSBAR',   speedMin: 62,  speedMax: 89,  clock: '0:04',     lines: [
-      'HOW DOES {victim} MISS AN OPEN NET WITH 0:04 LEFT?! 💀 {victimHandle} sell the controller bro',
-      'CLIP OF SHAME 😭 {victim} ({loser}) slams the crossbar on a completely open net vs {winner} in {event}!',
-      '{loser} fans look away... {victim} just hit the worst {move} of {event} 💀 #{tag}',
-      'Open nets remain the hardest mechanic in Rocket League 😭 {victimHandle} hit the post from 2 meters out!',
-      'My Gold 3 teammate hits that 💀 {victim} ({loser}) just sold the whole series vs {winner}!',
-    ]},
-    { move: 'OWN GOAL BACKPASS',   speedMin: 84,  speedMax: 112, clock: '0:19',     lines: [
-      'WAIT A SECOND... {victim} JUST TOP-CORNERED HIS OWN NET FOR {winner} 💀💀 {victimHandle} check his PayPal',
-      '{victim} with a {speed} KPH banger... into his OWN net 😭 {loser} are chalked in {event}',
-      'Best shot of the whole series by {victim}... wrong net though 💀 {winner} says thank you!',
-      'Transfer announcement incoming?? {victim} is already playing for {winner} with that {speed} KPH own goal 😂',
-    ]},
-    { move: 'DOUBLE COMMIT WHIFF', speedMin: 44,  speedMax: 71,  clock: '0:08 OT',  lines: [
-      'ALL THREE {loser} PLAYERS IN THE SAME CORNER IN OVERTIME 💀 {winner} walks it into an empty net!',
-      'Diamond 2 comms in {event}?? {loser} triple-commit whiff hands {winner} the series 😭 #{tag}',
-      'Who\'s got it?! NOBODY!! {loser} bump each other mid-air and gift {winner} the OT winner 💀',
-      'Turn the comms on right now 😂 {loser} just recreated a solo-queue C1 lobby in {event}!',
-    ]},
-    { move: 'BACKFLIP ON KICKOFF', speedMin: 52,  speedMax: 78,  clock: '0:01 OT',  lines: [
-      'NOOOOO {victim} FEELSBACKFLIPMAN ON AN OVERTIME KICKOFF VS {winner} 😭💀',
-      'Controller disconnect or nerves?? {victimHandle} backflipped straight into a {loser} loss in {event}!',
-      'You CANNOT backflip on kickoff in {event} 😭 {winner} gets the easiest goal of the season!',
-    ]},
-    { move: 'BACKBOARD WHIFF',     speedMin: 67,  speedMax: 95,  clock: '0:42',     lines: [
-      '{victim} flew right past the ball on the backboard like a tourist 💀 {winner} cleans up easily!',
-      'Where was {victimHandle} going?! Missed the backboard clear by three car lengths 😭 #{tag}',
-      '{loser}\'s backboard defense just went on vacation — {winner} punishes {victim} immediately 🔥',
-    ]},
+    {
+      move: 'OPEN NET CROSSBAR', speedMin: 62, speedMax: 89, clock: '0:04', lines: [
+        'HOW DOES {victim} MISS AN OPEN NET WITH 0:04 LEFT?! 💀 {victimHandle} sell the controller bro',
+        'CLIP OF SHAME 😭 {victim} ({loser}) slams the crossbar on a completely open net vs {winner} in {event}!',
+        '{loser} fans look away... {victim} just hit the worst {move} of {event} 💀 #{tag}',
+        'Open nets remain the hardest mechanic in Rocket League 😭 {victimHandle} hit the post from 2 meters out!',
+        'My Gold 3 teammate hits that 💀 {victim} ({loser}) just sold the whole series vs {winner}!',
+      ]
+    },
+    {
+      move: 'OWN GOAL BACKPASS', speedMin: 84, speedMax: 112, clock: '0:19', lines: [
+        'WAIT A SECOND... {victim} JUST TOP-CORNERED HIS OWN NET FOR {winner} 💀💀 {victimHandle} check his PayPal',
+        '{victim} with a {speed} KPH banger... into his OWN net 😭 {loser} are chalked in {event}',
+        'Best shot of the whole series by {victim}... wrong net though 💀 {winner} says thank you!',
+        'Transfer announcement incoming?? {victim} is already playing for {winner} with that {speed} KPH own goal 😂',
+      ]
+    },
+    {
+      move: 'DOUBLE COMMIT WHIFF', speedMin: 44, speedMax: 71, clock: '0:08 OT', lines: [
+        'ALL THREE {loser} PLAYERS IN THE SAME CORNER IN OVERTIME 💀 {winner} walks it into an empty net!',
+        'Diamond 2 comms in {event}?? {loser} triple-commit whiff hands {winner} the series 😭 #{tag}',
+        'Who\'s got it?! NOBODY!! {loser} bump each other mid-air and gift {winner} the OT winner 💀',
+        'Turn the comms on right now 😂 {loser} just recreated a solo-queue C1 lobby in {event}!',
+      ]
+    },
+    {
+      move: 'BACKFLIP ON KICKOFF', speedMin: 52, speedMax: 78, clock: '0:01 OT', lines: [
+        'NOOOOO {victim} FEELSBACKFLIPMAN ON AN OVERTIME KICKOFF VS {winner} 😭💀',
+        'Controller disconnect or nerves?? {victimHandle} backflipped straight into a {loser} loss in {event}!',
+        'You CANNOT backflip on kickoff in {event} 😭 {winner} gets the easiest goal of the season!',
+      ]
+    },
+    {
+      move: 'BACKBOARD WHIFF', speedMin: 67, speedMax: 95, clock: '0:42', lines: [
+        '{victim} flew right past the ball on the backboard like a tourist 💀 {winner} cleans up easily!',
+        'Where was {victimHandle} going?! Missed the backboard clear by three car lengths 😭 #{tag}',
+        '{loser}\'s backboard defense just went on vacation — {winner} punishes {victim} immediately 🔥',
+      ]
+    },
   ],
   save: [
-    { move: 'GOAL-LINE SQUISHY SAVE', speedMin: 104, speedMax: 128, clock: '0:02', lines: [
-      '{player} JUST STOLE {victim}\'S SOUL ON THE GOAL LINE!! 99% IN AND HE SAVED IT!! 🛡️ #{tag}',
-      'HOW DID THAT STAY OUT?! {player} ({winner}) denies {loser} with a miraculous {move} in {event}!',
-      'THE BALL WAS LITERALLY INSIDE THE NET!! {player} with the greatest {move} of the split 😱🛡️',
-      '{victimHandle} already started celebrating and {player} said NOT IN MY HOUSE 🚫🔥',
-    ]},
-    { move: 'PRE-JUMP INTERCEPTION', speedMin: 110, speedMax: 135, clock: '0:15 OT', lines: [
-      '{player} READ {victim}\'S PASS FROM THREE SECONDS IN THE FUTURE!! INSANE {move} 🛡️',
-      'Brick wall mode activated: {player} ({winner}) shuts down {loser} with a godlike {move} in {event}!',
-      'Zero fear from {player} — flying from the ceiling to snatch {loser}\'s game-winner out of thin air 🔥',
-    ]},
-    { move: 'ZERO-BOOST SHADOW SAVE', speedMin: 94, speedMax: 118, clock: '0:09', lines: [
-      'NO BOOST AND A DREAM!! {player} pulls off an impossible {move} against {loser} 🛡️😭',
-      '{player} really saved a {speed} KPH top-corner rocket from {victim} on 4 boost... built different 🔥',
-    ]},
+    {
+      move: 'GOAL-LINE SQUISHY SAVE', speedMin: 104, speedMax: 128, clock: '0:02', lines: [
+        '{player} JUST STOLE {victim}\'S SOUL ON THE GOAL LINE!! 99% IN AND HE SAVED IT!! 🛡️ #{tag}',
+        'HOW DID THAT STAY OUT?! {player} ({winner}) denies {loser} with a miraculous {move} in {event}!',
+        'THE BALL WAS LITERALLY INSIDE THE NET!! {player} with the greatest {move} of the split 😱🛡️',
+        '{victimHandle} already started celebrating and {player} said NOT IN MY HOUSE 🚫🔥',
+      ]
+    },
+    {
+      move: 'PRE-JUMP INTERCEPTION', speedMin: 110, speedMax: 135, clock: '0:15 OT', lines: [
+        '{player} READ {victim}\'S PASS FROM THREE SECONDS IN THE FUTURE!! INSANE {move} 🛡️',
+        'Brick wall mode activated: {player} ({winner}) shuts down {loser} with a godlike {move} in {event}!',
+        'Zero fear from {player} — flying from the ceiling to snatch {loser}\'s game-winner out of thin air 🔥',
+      ]
+    },
+    {
+      move: 'ZERO-BOOST SHADOW SAVE', speedMin: 94, speedMax: 118, clock: '0:09', lines: [
+        'NO BOOST AND A DREAM!! {player} pulls off an impossible {move} against {loser} 🛡️😭',
+        '{player} really saved a {speed} KPH top-corner rocket from {victim} on 4 boost... built different 🔥',
+      ]
+    },
   ],
 };
+
+const USER_PLAYER_CALLOUT_LINES = [
+  '@{oppHandle} Stop hiding behind your teammates — let\'s see who\'s actually #1 on the pitch 🔥',
+  '@{oppHandle} Everybody glazing {oppName} like I wouldn\'t clip him in 5 minutes 💀',
+  '@{oppHandle} Praying we match up against {oppName} next bracket. Easy work. 🎯',
+  '@{oppHandle} Talk is cheap — settle it with me on main stage in front of everyone 🔥',
+  '@{oppHandle} Funny how {oppName} only drops big numbers when I\'m not in the lobby 😂',
+  '@{oppHandle} Putting {oppName} on notice right now. Next series I\'m owning your side of the pitch 👀',
+  '@{oppHandle} Zero fear of {oppName}. 1v1 or 3v3, pick your poison 💀',
+  '@{oppHandle} Tired of seeing {oppName} rated above me. Meet me in playoffs and prove it.',
+  '@{oppHandle} Tell your coach to watch my replays — I\'m coming for {oppName}\'s spot 🔥',
+  '@{oppHandle} Bookmark this tweet: next time I face {oppName} I\'m dropping MVP numbers 📸',
+  '@{oppHandle} Ranked lobbies aren\'t enough — let\'s settle {meName} vs {oppName} on LAN 🔥',
+  '@{oppHandle} No more friendly GGs. {meName} vs {oppName} is personal now. 💀',
+];
+
+const PLAYER_CALLOUT_COUNTERS = [
+  '@{me} oh so you want smoke now?? Bet. Circle the date when you see me on pitch 🔥',
+  '@{me} bold move calling me out on main. Don\'t go invisible when we actually match 💀',
+  '@{me} finally someone bringing real player rivalries back to RLCS. See you in the server.',
+  '@{me} you sure you want to guard me in a Best of 7?? Be careful what you wish for 😂',
+  '@{me} bro really woke up and chose violence today 💀 I accept.',
+  '@{me} screenshot saved. Let\'s see your statline after we match up 📸',
+  '@{me} cute callout 😂 get a few more LAN wins before mentioning my name.',
+  '@{me} oh our next head-to-head is about to be absolute cinema 🎬🔥',
+  '@{me} calling me out for impressions? Alright, I\'ll put you in my next montage for free 💀',
+  '@{me} respect the confidence calling me out publicly — now back it up on Sunday 🤝🔥',
+  '@{me} I don\'t dodge anybody. Name the bracket and I\'ll be waiting 😤',
+  '@{me} adding @{me} to the whiteboard right now. See you soon 🔥',
+];
 
 const USER_CALLOUT_LINES = [
   '@{oppHandle} Enough dodging — {myClub} wants you in the next bracket. Don\'t hide. 🔥',
@@ -478,32 +540,62 @@ function ensureYState(state) {
     };
   }
   if (!state.cpY.rivalries) state.cpY.rivalries = {};
+  if (!state.cpY.playerRivalries) state.cpY.playerRivalries = {};
   if (!Array.isArray(state.cpY.processedFixtures)) state.cpY.processedFixtures = [];
   if (!state.cpY.receiptsUsed) state.cpY.receiptsUsed = {};
   if (!state.cpY.checkedUserTweets) state.cpY.checkedUserTweets = {};
   if (!state.cpY.stats) {
     state.cpY.stats = { clipsGenerated: 0, clapbacksSent: 0, ratiosWon: 0, receiptsPulled: 0, pollsVoted: 0 };
   }
-  // Repair any legacy colliding post IDs from earlier versions (caused by pre-increment vs vanilla post-increment)
-  const seenIds = new Set();
-  let maxId = Number(state.nextId) || 8000;
-  for (const p of state.social.posts) {
-    if (p && Number(p.id) >= maxId) maxId = Number(p.id) + 1;
-  }
-  if (Array.isArray(state.social.archive)) {
-    for (const p of state.social.archive) {
+  // Repair any legacy colliding post IDs ONCE per save (avoid O(N) Set scan on every IPC snapshot!)
+  if (!state.cpY.idsRepaired) {
+    const seenIds = new Set();
+    let maxId = Number(state.nextId) || 8000;
+    for (const p of state.social.posts) {
       if (p && Number(p.id) >= maxId) maxId = Number(p.id) + 1;
     }
-  }
-  for (const p of state.social.posts) {
-    if (!p || p.id == null) continue;
-    if (seenIds.has(p.id)) {
-      p.id = maxId++;
+    if (Array.isArray(state.social.archive)) {
+      for (const p of state.social.archive) {
+        if (p && Number(p.id) >= maxId) maxId = Number(p.id) + 1;
+      }
     }
-    seenIds.add(p.id);
+    for (const p of state.social.posts) {
+      if (!p || p.id == null) continue;
+      if (seenIds.has(p.id)) {
+        p.id = maxId++;
+      }
+      seenIds.add(p.id);
+    }
+    state.nextId = maxId;
+    state.cpY.idsRepaired = true;
   }
-  state.nextId = maxId;
   return state.cpY;
+}
+
+function adjustPlayerRivalry(engine, state, playerId, delta, reason) {
+  if (playerId == null || playerId === state.userPlayerId || playerId < 0) return null;
+  const y = ensureYState(state);
+  const key = String(playerId);
+  const pl = typeof engine.playerById === 'function' ? engine.playerById(state, playerId) : null;
+  const tm = pl && pl.teamId >= 0 && typeof engine.teamById === 'function' ? engine.teamById(state, pl.teamId) : null;
+  if (!y.playerRivalries[key]) {
+    y.playerRivalries[key] = {
+      playerId: Number(playerId),
+      name: (pl && pl.name) || 'Rival Player',
+      clubName: (tm && tm.name) || 'Free Agent',
+      heat: 0,
+      lastEvent: null,
+      lastDate: state.currentDate || null,
+    };
+  }
+  const r = y.playerRivalries[key];
+  if (pl && pl.name) r.name = pl.name;
+  if (tm && tm.name) r.clubName = tm.name;
+  r.heat = clamp(Math.round((r.heat || 0) + delta), 0, 100);
+  r.level = rivalryLevelLabel(r.heat);
+  if (reason) r.lastEvent = reason;
+  r.lastDate = state.currentDate || r.lastDate;
+  return r;
 }
 
 function rivalryLevelLabel(heat) {
@@ -703,7 +795,11 @@ function generateClipForFixture(engine, state, fx, rand, clipLib) {
     const oppStar = pickTeamStar(engine, state, opp) || { id: -12, name: opp.name, followers: 50000 };
     const closeSeries = Math.abs(hW - aW) <= 1;
     const heatDelta = (closeSeries ? 14 : 9) + evCtx.importance * 3;
-    adjustRivalry(engine, state, opp.id, heatDelta, `${evCtx.name} (${hW}-${aW})`);
+    if (typeof engine.isPlayerCareer === 'function' && engine.isPlayerCareer(state)) {
+      if (oppStar && oppStar.id >= 0) adjustPlayerRivalry(engine, state, oppStar.id, heatDelta, `${evCtx.name} (${hW}-${aW})`);
+    } else {
+      adjustRivalry(engine, state, opp.id, heatDelta, `${evCtx.name} (${hW}-${aW})`);
+    }
 
     // Drop a spicy reply from the rival!
     const me = userIdentity(engine, state);
@@ -887,6 +983,31 @@ function reactToUserTransferTweet(engine, state, tweet, rand) {
     ? engine.teamById(state, targetPl.teamId)
     : null;
   const oppClub = oppTeam ? oppTeam.name : 'Free Agency';
+  const isPC = typeof engine.isPlayerCareer === 'function' && engine.isPlayerCareer(state);
+  const clubLabel = myTeam ? myTeam.name : (isPC ? me.name : 'Free Agency');
+  if (myTeam == null && isPC) {
+    // Free agent player tweeting transfer hype
+    const faLeak = pushYPost(state, {
+      id: nextPostId(state),
+      kind: 'media',
+      authorId: -53,
+      name: 'Shift RLCS Insider',
+      handle: 'ShiftRLCS',
+      club: 'Transfer Insider',
+      followers: 380000,
+      verified: true,
+      date: state.currentDate,
+      likes: 820 + Math.floor(rng() * 900),
+      reposts: 210,
+      replies: 1,
+      views: 112000,
+      text: `🚨 FACT CHECK: @${me.handle} doesn't even have a club right now and is talking about teaming with ${targetPl.name} (${oppClub}) 💀 Free agency hits different`,
+      cpCategory: 'leak',
+      cpLeak: { playerId: targetPl.id, playerName: targetPl.name, clubId: oppTeam ? oppTeam.id : null, reacted: null, affordable: false, fromUserTweet: true },
+      cpQuoted: { name: me.name, handle: me.handle, text: txt, date: tweet.date || state.currentDate },
+    });
+    return faLeak;
+  }
   const myBudget = Number(myTeam && myTeam.budget) || 0;
   const estFee = typeof engine.playerValue === 'function'
     ? Math.max(10000, Math.round(engine.playerValue(state, targetPl)))
@@ -1172,16 +1293,22 @@ function handleYCommand(engine, state, cmd, clipLib) {
     if (wonRatio) y.stats.ratiosWon++;
 
     // Follower & morale consequences + Rivalry Heat!
+    const isPC = typeof engine.isPlayerCareer === 'function' && engine.isPlayerCareer(state);
     const rivalTeamId = target.cpRivalTeamId || (target.clubId != null && target.clubId !== state.userTeamId ? target.clubId : null);
+    const rivalPlayerId = target.kind === 'player' && target.authorId >= 0 && target.authorId !== state.userPlayerId ? target.authorId : null;
     if (tone === 'trash' || tone === 'ratio') {
-      if (rivalTeamId != null && !isMediaTarget) {
-        adjustRivalry(engine, state, rivalTeamId, tone === 'trash' ? 16 : 12, 'Y Socials beef');
+      if (!isMediaTarget) {
+        if (isPC && rivalPlayerId != null) adjustPlayerRivalry(engine, state, rivalPlayerId, tone === 'trash' ? 16 : 12, 'Y Socials beef');
+        else if (rivalTeamId != null) adjustRivalry(engine, state, rivalTeamId, tone === 'trash' ? 16 : 12, 'Y Socials beef');
       }
       const folGain = Math.round((wonRatio ? 900 : 450) + rng() * 500);
       if (me.mePl) me.mePl.followers = (me.mePl.followers || 0) + folGain;
       else if (me.team) me.team.followers = (me.team.followers || 0) + folGain;
     } else if (tone === 'respect') {
-      if (rivalTeamId != null && !isMediaTarget) adjustRivalry(engine, state, rivalTeamId, -8, 'Respect shown on Y');
+      if (!isMediaTarget) {
+        if (isPC && rivalPlayerId != null) adjustPlayerRivalry(engine, state, rivalPlayerId, -8, 'Respect shown on Y');
+        else if (rivalTeamId != null) adjustRivalry(engine, state, rivalTeamId, -8, 'Respect shown on Y');
+      }
       if (me.team && Array.isArray(me.team.playerIds)) {
         for (const pid of me.team.playerIds) {
           const p = engine.playerById(state, pid);
@@ -1348,8 +1475,72 @@ function handleYCommand(engine, state, cmd, clipLib) {
     return { ok: true };
   }
 
-  // 5. Call Out a Rival Club directly from the Rivalries card!
+  // 5. Call Out a Rival Club (Manager) OR Rival Pro Player (Player Career) directly from the Rivalries card!
   if (cmd.op === 'callout') {
+    const isPC = typeof engine.isPlayerCareer === 'function' && engine.isPlayerCareer(state);
+    if (isPC) {
+      const pid = Number(cmd.targetId != null ? cmd.targetId : cmd.teamId);
+      const oppPl = engine.playerById(state, pid);
+      if (!oppPl || oppPl.id === state.userPlayerId || oppPl.retired) return { ok: false, error: 'Select a rival player first.' };
+      const oppClub = oppPl.teamId >= 0 ? engine.teamById(state, oppPl.teamId) : null;
+      const oppHandle = handleOf(engine, oppPl.name);
+      adjustPlayerRivalry(engine, state, oppPl.id, 22, 'Called out on Y 🔥');
+
+      const callLikes = 360 + Math.floor(rng() * 520);
+      const callPost = pushYPost(state, {
+        id: nextPostId(state),
+        kind: 'player',
+        authorId: me.authorId,
+        clubId: me.clubId,
+        name: me.name,
+        handle: me.handle,
+        club: me.clubName,
+        followers: me.followers,
+        verified: true,
+        mine: true,
+        own: true,
+        date: state.currentDate,
+        likes: callLikes,
+        reposts: Math.round(callLikes * (0.14 + rng() * 0.12)),
+        replies: 1,
+        views: Math.round(callLikes * (42 + rng() * 35)),
+        text: pickFresh(state, 'u_pl_callout', USER_PLAYER_CALLOUT_LINES, rng)
+          .replace(/\{oppHandle\}/g, oppHandle)
+          .replace(/\{oppName\}/g, oppPl.name)
+          .replace(/\{meName\}/g, me.name),
+        cpCategory: 'rivalry',
+        cpRivalPlayerId: oppPl.id,
+        cpRivalTeamId: oppClub ? oppClub.id : null,
+      });
+      const repLikes = 290 + Math.floor(rng() * 480);
+      pushYPost(state, {
+        id: nextPostId(state),
+        kind: 'player',
+        authorId: oppPl.id,
+        clubId: oppClub ? oppClub.id : null,
+        name: oppPl.name,
+        handle: oppHandle,
+        club: oppClub ? oppClub.name : 'Free Agent',
+        followers: oppPl.followers || 85000,
+        verified: (oppPl.followers || 0) >= 50000 || (oppPl.rating || 0) >= 84,
+        replyTo: callPost.id,
+        mention: true,
+        targetId: state.userPlayerId,
+        date: state.currentDate,
+        likes: repLikes,
+        reposts: Math.round(repLikes * (0.11 + rng() * 0.1)),
+        replies: 0,
+        views: Math.round(repLikes * (35 + rng() * 30)),
+        text: pickFresh(state, 'counter_pl_callout', PLAYER_CALLOUT_COUNTERS, rng)
+          .replace(/\{me\}/g, me.handle)
+          .replace(/\{meName\}/g, me.name),
+        cpCategory: 'rivalry',
+        cpRivalPlayerId: oppPl.id,
+        cpRivalTeamId: oppClub ? oppClub.id : null,
+      });
+      return { ok: true };
+    }
+
     const opp = engine.teamById(state, Number(cmd.teamId));
     if (!opp || opp.id === state.userTeamId) return { ok: false, error: 'Select a rival club first.' };
     const oppStar = pickTeamStar(engine, state, opp) || { id: -65, name: opp.name, followers: 75000 };
@@ -1416,16 +1607,35 @@ function handleYCommand(engine, state, cmd, clipLib) {
 function buildYSnapshot(engine, state, clipLib) {
   if (!state || typeof state !== 'object') return null;
   const y = ensureYState(state);
-  const rivalries = Object.values(y.rivalries || {})
-    .filter((r) => r && r.heat > 0)
-    .sort((a, b) => b.heat - a.heat)
-    .slice(0, 6);
+  const isPC = typeof engine.isPlayerCareer === 'function' && engine.isPlayerCareer(state);
 
-  // Suggest top league clubs the user can call out to start a new rivalry
-  const calloutTargets = (state.teams || [])
-    .filter((t) => t && !t.national && t.id !== state.userTeamId)
-    .slice(0, 20)
-    .map((t) => ({ id: t.id, name: t.name }));
+  let rivalries;
+  let calloutTargets;
+  if (isPC) {
+    rivalries = Object.values(y.playerRivalries || {})
+      .filter((r) => r && r.heat > 0)
+      .sort((a, b) => b.heat - a.heat)
+      .slice(0, 6);
+    const teamMap = new Map((state.teams || []).map((t) => [t.id, t.name]));
+    calloutTargets = (state.players || [])
+      .filter((p) => p && !p.retired && !p.isUser && p.id !== state.userPlayerId && p.name)
+      .slice()
+      .sort((a, b) => ((b.followers || 0) - (a.followers || 0)) || ((b.rating || 0) - (a.rating || 0)))
+      .slice(0, 24)
+      .map((p) => {
+        const cn = p.teamId >= 0 ? teamMap.get(p.teamId) : null;
+        return { id: p.id, name: cn ? `${p.name} (${cn})` : p.name };
+      });
+  } else {
+    rivalries = Object.values(y.rivalries || {})
+      .filter((r) => r && r.heat > 0)
+      .sort((a, b) => b.heat - a.heat)
+      .slice(0, 6);
+    calloutTargets = (state.teams || [])
+      .filter((t) => t && !t.national && t.id !== state.userTeamId)
+      .slice(0, 20)
+      .map((t) => ({ id: t.id, name: t.name }));
+  }
 
   const counts = {
     goal: (clipLib && clipLib.goal && clipLib.goal.length) || 0,
@@ -1434,6 +1644,7 @@ function buildYSnapshot(engine, state, clipLib) {
   };
 
   return {
+    rivalryMode: isPC ? 'player' : 'club',
     rivalries,
     calloutTargets,
     clipCounts: counts,
@@ -1447,14 +1658,14 @@ function wrapYEngine(engine, opts = {}) {
   engine.__yOverhaul = true;
   const clipLib = scanClipsLibrary(opts.clipsDir || CLIPS_ROOT);
 
-  const origAdvance           = engine.advance;
+  const origAdvance = engine.advance;
   const origApplySeriesResult = engine.applySeriesResult;
-  const origApplyUserResult   = engine.applyUserResult;
-  const origSimulateFixture   = engine.simulateFixture;
-  const origSimulateNextGame  = engine.simulateNextGame;
-  const origNextUserSeries    = engine.nextUserSeries;
-  const origPostTweet         = engine.postTweet;
-  const origPlaceBet          = engine.placeBet;
+  const origApplyUserResult = engine.applyUserResult;
+  const origSimulateFixture = engine.simulateFixture;
+  const origSimulateNextGame = engine.simulateNextGame;
+  const origNextUserSeries = engine.nextUserSeries;
+  const origPostTweet = engine.postTweet;
+  const origPlaceBet = engine.placeBet;
 
   function scanRecentUserTweets(state, rand) {
     if (!state || !state.social || !Array.isArray(state.social.posts)) return;

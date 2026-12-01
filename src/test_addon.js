@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { wrapEngine, sanitizeEpicCmd, buildEarnedTitles, resolveUserTitle } = require('./inproc');
+const { wrapEngine, sanitizeEpicCmd, buildEarnedTitles, resolveUserTitle, safeGlowingTitleId, sanitizeMatchTitleLines } = require('./inproc');
 
 function addDays(dateStr, d) {
   const dt = new Date(dateStr + 'T00:00:00Z');
@@ -149,4 +149,38 @@ const mockTitlesMod = {
 };
 assert.strictEqual(resolveUserTitle(titleState, userPl, mockTitlesMod).display, '2-Time World Champion');
 
-console.log('[PASS] RL Career+ self-check passed (playerView potential fix, cooldown, Season sim, peak notice, Epic auth, earned titles).');
+// 8. Black/missing in-game titles fix: elder titles always get display text + glowing RLCS/Gold TitleIds
+assert.strictEqual(safeGlowingTitleId('RLCS_2026_Major_2_Champion', 'RLCS 2026 Paris Major Champion'), 'RLCS_2024_World_Champion');
+assert.strictEqual(safeGlowingTitleId('RLCS_21_22_World_Champion', 'RLCS 2021-22 World Champion'), 'RLCS_2024_World_Champion');
+assert.strictEqual(safeGlowingTitleId('RLCS_2026_Contender', 'RLCS 2027 Contender'), 'RLCS_2024_Contender');
+assert.strictEqual(safeGlowingTitleId('ESLMonthlyChampion', 'FIFAe World Cup 2029 Champion'), 'ESLMonthlyChampion');
+const fixedLines = sanitizeMatchTitleLines([
+  'seikoo\tRLCS_21_22_World_Champion\t',
+  'atow\tRLCS_2026_Major_2_Champion\tRLCS 2026 Paris Major Champion',
+  '@you\tESLMonthlyChampion\tFIFAe World Cup 2029 Champion',
+], { careerPlus: { fixTitles: true } }, ['C:/Users/arcol/.gemini/antigravity/brain/0f8cd9ce-efc2-472b-b51b-836146a27b9e/scratch/asar_b36/data']);
+assert(fixedLines[0].startsWith('seikoo\tRLCS_2024_World_Champion\t') && fixedLines[0].split('\t')[2].length > 5, 'Elder title gets guaranteed glow ID + non-empty text: ' + fixedLines[0]);
+assert.strictEqual(fixedLines[1], 'atow\tRLCS_2024_World_Champion\tRLCS 2026 Paris Major Champion');
+assert.strictEqual(fixedLines[2], '@you\tESLMonthlyChampion\tFIFAe World Cup 2029 Champion');
+
+// 9. Player Career mode: set-title & player edit allowed, budget blocked
+const pcEngine = { ...mockEngine, isPlayerCareer: () => true };
+delete pcEngine.__careerPlus;
+wrapEngine(pcEngine);
+const pcState = {
+  mode: 'player',
+  currentDate: '2027-01-01',
+  userTeamId: 1,
+  userPlayerId: 99,
+  locker: {},
+  teams: [{ id: 1, name: 'Karmine Corp', budget: 500000, playerIds: [99] }],
+  players: [userPl],
+};
+assert.strictEqual(pcEngine.placeBet(pcState, 'cp:' + JSON.stringify({ op: 'set-title', key: 'k:worlds_champion:2034:' })).ok, true, 'Player Career set-title succeeds');
+assert.strictEqual(pcState.careerPlus.selectedTitle, 'k:worlds_champion:2034:');
+assert.strictEqual(pcState.locker.title, 'k:worlds_champion:2034:');
+assert.strictEqual(pcEngine.placeBet(pcState, 'cp:' + JSON.stringify({ op: 'budget', mode: 'add', amount: 500000 })).ok, false, 'Player Career blocks club budget edit');
+assert.strictEqual(pcEngine.placeBet(pcState, 'cp:' + JSON.stringify({ op: 'player', pid: 99, rating: 88, potential: 95 })).ok, true, 'Player Career allows self player edit');
+assert.strictEqual(userPl.rating, 88);
+
+console.log('[PASS] RL Career+ self-check passed (Player Career + Manager Career, title black/missing fix, cooldown, Season sim, Epic auth, earned titles).');

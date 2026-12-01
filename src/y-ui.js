@@ -258,29 +258,35 @@
   function rivalriesWidgetHtml() {
     const cy = (typeof S !== 'undefined' && S && S.cpY) ? S.cpY : null;
     if (!cy) return '';
+    const isPlayerRiv = cy.rivalryMode === 'player' || (typeof isPlayerMode === 'function' && isPlayerMode());
     const rivs = cy.rivalries || [];
     const targets = cy.calloutTargets || [];
-    if (calloutTeamId == null && targets[0]) calloutTeamId = targets[0].id;
+    if ((calloutTeamId == null || !targets.some((t) => Number(t.id) === Number(calloutTeamId))) && targets[0]) {
+      calloutTeamId = targets[0].id;
+    }
     const totalClips = (cy.clipCounts ? (cy.clipCounts.goal + cy.clipCounts.whiff + cy.clipCounts.save) : 0);
 
     const rowsHtml = rivs.length
-      ? rivs.map((r) => `
+      ? rivs.map((r) => {
+          const sub = [r.clubName, r.lastEvent].filter(Boolean).join(' · ');
+          return `
           <div class="yo-riv-row">
             <div class="yo-riv-top">
               <span>${escapeHtml(r.name)}</span>
               <span style="color:${r.heat >= 55 ? '#f87171' : '#fbbf24'}">${escapeHtml(r.level || 'Heated')} · ${r.heat}</span>
             </div>
-            ${r.lastEvent ? `<div style="font-size:10.5px;color:#8fa8c2;margin-top:2px">${escapeHtml(r.lastEvent)}</div>` : ''}
+            ${sub ? `<div style="font-size:10.5px;color:#8fa8c2;margin-top:2px">${escapeHtml(sub)}</div>` : ''}
             <div class="yo-riv-bar"><i style="width:${r.heat}%"></i></div>
-          </div>`).join('')
-      : '<div style="font-size:11.5px;color:#8fa8c2;margin-bottom:6px">No active rivalries yet — clap back at clips or call out a rival below!</div>';
+          </div>`;
+        }).join('')
+      : `<div style="font-size:11.5px;color:#8fa8c2;margin-bottom:6px">No active ${isPlayerRiv ? 'player' : 'club'} rivalries yet — clap back on Y or call out a ${isPlayerRiv ? 'pro player' : 'rival club'} below!</div>`;
 
     const optsHtml = targets.map((t) => `<option value="${t.id}" ${Number(calloutTeamId) === Number(t.id) ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('');
 
     return `
       <div class="yo-riv-card">
         <div class="yo-riv-h">
-          <span>🔥 Club Rivalries</span>
+          <span>🔥 ${isPlayerRiv ? 'Player Rivalries' : 'Club Rivalries'}</span>
           <span style="font-size:10px;color:#7ee8fa">${totalClips ? totalClips + ' highlight videos' : 'Match Moments'}</span>
         </div>
         <div class="yo-riv-list">${rowsHtml}</div>
@@ -422,7 +428,7 @@
       if (rawVal === '' || rawVal == null) return;
       const tid = Number(rawVal);
       if (!Number.isFinite(tid)) return;
-      await sendYCmd({ op: 'callout', teamId: tid }, 'Called out rival on Y! 🔥');
+      await sendYCmd({ op: 'callout', targetId: tid, teamId: tid }, 'Called out rival on Y! 🔥');
     }
   }, true);
 

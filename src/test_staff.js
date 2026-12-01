@@ -608,12 +608,34 @@ console.log('--- Running Staff Rework Verification Suite ---');
   assert.strictEqual(crowd.crowdEligibility(engine, state, { eventId: 2, stage: 'gf' }).hype, 4, 'Major Grand Final has max hype 4');
   assert.strictEqual(crowd.crowdEligibility(engine, state, { eventId: 3, stage: 'group' }).active, true, 'Worlds has crowd pops');
   assert.strictEqual(crowd.crowdEligibility(engine, state, { cupId: 50, stage: 'group' }).active, true, 'FIFAe World Cup has crowd pops');
+  // 1v1 & 2v2 Duels: Opens stay silent, 1v1 & 2v2 World Championships have full LAN crowd pops!
+  state.duels = {
+    events: [
+      { id: 15, name: 'RLCS 1v1 Open', kind: 'open', mode: 1 },
+      { id: 22, name: 'RLCS 1v1 World Championship', kind: 'finals', mode: 1 },
+      { id: 23, name: 'RLCS 2v2 Open', kind: 'open', mode: 2 },
+      { id: 30, name: 'RLCS 2v2 World Championship', kind: 'finals', mode: 2 },
+    ],
+  };
+  assert.strictEqual(crowd.crowdEligibility(engine, state, { duelId: 15, stage: 'playoff' }).active, false, 'RLCS 1v1 Open stays silent');
+  assert.strictEqual(crowd.crowdEligibility(engine, state, { duelId: 23, stage: 'playoff' }).active, false, 'RLCS 2v2 Open stays silent');
+  assert.strictEqual(crowd.crowdEligibility(engine, state, { duelId: 22, stage: 'playoff' }).active, true, 'RLCS 1v1 World Championship has LAN crowd pops');
+  assert.strictEqual(crowd.crowdEligibility(engine, state, { duelId: 30, stage: 'gf' }).active, true, 'RLCS 2v2 World Championship has LAN crowd pops');
+  assert.strictEqual(crowd.crowdEligibility(engine, state, { duelId: 30, stage: 'gf' }).hype, 4, 'RLCS 2v2 World Championship Grand Final has max hype 4');
 
   crowd.wrapCrowdEngine(engine);
   assert.strictEqual(engine.placeBet(state, 'cr:' + JSON.stringify({ op: 'set-mode', mode: 'always' })).ok, true);
   assert.strictEqual(crowd.crowdEligibility(engine, state, { eventId: 1, stage: 'group' }).active, true, 'Always On mode enables Opens too');
   assert.strictEqual(engine.placeBet(state, 'cr:' + JSON.stringify({ op: 'set-mode', mode: 'off' })).ok, true);
   assert.strictEqual(crowd.crowdEligibility(engine, state, { eventId: 3, stage: 'gf' }).active, false, 'Off mode mutes all crowd pops');
+  assert.strictEqual(crowd.ensureCrowdSettings(state).volume, 0.45, 'Default master crowd volume is comfortable 45%');
+  assert.strictEqual(engine.placeBet(state, 'cr:' + JSON.stringify({ op: 'set-goal-vol', volume: 0.35 })).ok, true);
+  assert.strictEqual(engine.placeBet(state, 'cr:' + JSON.stringify({ op: 'set-save-vol', volume: 0.25 })).ok, true);
+  assert.strictEqual(engine.placeBet(state, 'cr:' + JSON.stringify({ op: 'set-ultras-vol', volume: 0.20 })).ok, true);
+  const cSnap = crowd.buildCrowdSnapshot(engine, state);
+  assert.strictEqual(cSnap.goalVolume, 0.35, 'Goal/Shot crowd slider updates goalVolume');
+  assert.strictEqual(cSnap.saveVolume, 0.25, 'Save crowd slider updates saveVolume');
+  assert.strictEqual(cSnap.ultrasVolume, 0.20, 'Ultras kickoff slider updates ultrasVolume');
 
   const assets = crowd.audioAssets();
   assert(assets.hasFiles && assets.goalUrl && assets.saveUrl, 'Trimmed crowd_pop_goal.mp3 & crowd_pop_save.mp3 exist');
@@ -625,10 +647,13 @@ console.log('--- Running Staff Rework Verification Suite ---');
 }
 
 // =========================================================================
-// PART 2: Live compatibility smoke-check against REAL installed RL Career Hub app.asar!
+// PART 2: Live compatibility smoke-check against REAL installed RL Career Hub app.asar (Beta.35/36)!
 // =========================================================================
-const extractedLeague = 'C:/Users/arcol/.gemini/antigravity/brain/0f8cd9ce-efc2-472b-b51b-836146a27b9e/scratch/asar_js/engine/league.js';
-if (fs.existsSync(extractedLeague)) {
+const extractedLeague = [
+  'C:/Users/arcol/.gemini/antigravity/brain/0f8cd9ce-efc2-472b-b51b-836146a27b9e/scratch/asar_b36/engine/league.js',
+  'C:/Users/arcol/.gemini/antigravity/brain/0f8cd9ce-efc2-472b-b51b-836146a27b9e/scratch/asar_js/engine/league.js',
+].find((p) => fs.existsSync(p));
+if (extractedLeague) {
   const realEngine = require(extractedLeague);
   const dataDir = path.join(path.dirname(extractedLeague), '..', 'data');
   staff.wrapStaffEngine(realEngine, { dataDirs: [dataDir] });
@@ -639,7 +664,36 @@ if (fs.existsSync(extractedLeague)) {
   assert.strictEqual(typeof realEngine.acceptMediaOffer, 'function');
   assert.strictEqual(typeof realEngine.runTraining, 'function');
   assert.strictEqual(typeof realEngine.chatReply, 'function');
-  console.log(`[PASS] 9. Real RL Career Hub engine/league.js wrapped cleanly (${irlAll.length} IRL RLCS coaches discovered!)`);
+  assert.strictEqual(typeof realEngine.isPlayerCareer, 'function');
+  // Also test Player Career safety on real engine (staff must NOT touch Player Career, while Y & Crowd work!)
+  const pcMock = {
+    mode: 'player',
+    currentDate: '2026-09-01',
+    userTeamId: 1,
+    userPlayerId: 10,
+    nextId: 1000,
+    social: { posts: [], prompt: null },
+    events: [{ id: 1, kind: 'worlds', name: 'RLCS World Championship' }],
+    teams: [
+      { id: 1, name: 'Karmine Corp', budget: 400000, followers: 90000, playerIds: [10] },
+      { id: 2, name: 'Gentle Mates', budget: 600000, followers: 85000, playerIds: [20] },
+    ],
+    players: [
+      { id: 10, name: 'Jinxy', teamId: 1, isUser: true, age: 18, peakAge: 24, rating: 78, ratingExact: 78, potential: 92, morale: 80, followers: 15000, retired: false },
+      { id: 20, name: 'zen', teamId: 2, isUser: false, age: 19, peakAge: 24, rating: 92, ratingExact: 92, potential: 96, morale: 85, followers: 220000, retired: false },
+    ],
+  };
+  assert.strictEqual(realEngine.isPlayerCareer(pcMock), true, 'Real engine detects Player Career');
+  assert.strictEqual(staff.ensureStaffState(realEngine, pcMock), null, 'Staff Rework skips Player Career cleanly');
+  const pcSnap = patchSnapshot(realEngine, { career: pcMock, player: { rating: 78 } });
+  assert.strictEqual(pcSnap.cpStaff, null, 'Player Career snapshot has cpStaff = null');
+  assert(pcSnap.cpY && pcSnap.cpCrowd, 'Player Career snapshot still receives cpY and cpCrowd');
+  assert.strictEqual(pcSnap.cpY.rivalryMode, 'player', 'Player Career uses Player Rivalries mode');
+  assert(pcSnap.cpY.calloutTargets.some((t) => t.id === 20 && t.name.includes('zen')), 'Player Career callout targets list pro players');
+  const pcCall = yOverhaul.handleYCommand(realEngine, pcMock, { op: 'callout', targetId: 20 });
+  assert.strictEqual(pcCall.ok, true, 'Player Career pro player callout succeeds');
+  assert(pcMock.cpY.playerRivalries['20'] && pcMock.cpY.playerRivalries['20'].heat >= 22, 'Player rivalry heat built against zen');
+  console.log(`[PASS] 9. Real RL Career Hub Beta.35/36 engine wrapped cleanly for BOTH Manager & Player Career (${irlAll.length} IRL RLCS coaches)!`);
 }
 
 console.log('\nALL STAFF REWORK TESTS PASSED!');

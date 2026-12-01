@@ -8,7 +8,8 @@
 
   const st = document.createElement('style');
   st.textContent = `
-    .cr-card{background:#121a26;border:1px solid #25364a;box-shadow:inset 0 3px 0 #38e2ff;border-radius:8px;padding:12px 14px;margin-top:10px;color:#eef4fc}
+    .cr-card{background:#121a26;border:1px solid #25364a;box-shadow:inset 0 3px 0 #38e2ff;border-radius:10px;padding:15px 17px;margin-top:10px;color:#eef4fc}
+    .cp-col .cr-card,.cp-page .cr-card{margin-top:0}
     .cr-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
     .cr-title{font-size:12px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#38e2ff}
     .cr-badge{padding:2px 8px;border-radius:99px;font-size:10.5px;font-weight:800;border:1px solid #2b4462;background:#162233;color:#9cc2e4}
@@ -21,6 +22,11 @@
     .cr-btn.gold{background:linear-gradient(135deg,#b45309,#f59e0b);border-color:#fde68a;color:#fff}
     .cr-vol{display:flex;align-items:center;gap:8px;font-size:11.5px;font-weight:700;color:#b8d0e8}
     .cr-vol input{accent-color:#38e2ff;width:120px}
+    .cr-mixer{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px 14px;margin-top:10px;padding:10px 12px;border-radius:8px;background:rgba(8,14,24,.72);border:1px solid #20324a}
+    .cr-mix-row{display:flex;flex-direction:column;gap:4px}
+    .cr-mix-top{display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:800;color:#cfe2f5}
+    .cr-mix-pct{color:#38e2ff;font-weight:900;min-width:34px;text-align:right}
+    .cr-mix-row input[type="range"]{width:100%;accent-color:#38e2ff;cursor:pointer;margin:0}
     .cr-sub{font-size:11px;color:#8ea8c2;margin-top:4px;line-height:1.4}
   `;
   document.head.appendChild(st);
@@ -111,16 +117,54 @@
     }
   }
 
+  const LS_KEY = 'cp_crowd_vols_v1';
+  function readSavedVols() {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (!raw) return {};
+      const j = JSON.parse(raw);
+      return (j && typeof j === 'object') ? j : {};
+    } catch { return {}; }
+  }
+  function writeSavedVol(key, val) {
+    try {
+      const cur = readSavedVols();
+      cur[key] = Math.max(0, Math.min(1, Number(val) || 0));
+      localStorage.setItem(LS_KEY, JSON.stringify(cur));
+    } catch { }
+  }
+  function getVol(key, evt, info, fallback) {
+    if (evt && typeof evt[key] === 'number' && Number.isFinite(evt[key])) return Math.max(0, Math.min(1, evt[key]));
+    const saved = readSavedVols();
+    if (typeof saved[key] === 'number' && Number.isFinite(saved[key])) return Math.max(0, Math.min(1, saved[key]));
+    if (info && typeof info[key] === 'number' && Number.isFinite(info[key])) return Math.max(0, Math.min(1, info[key]));
+    return fallback;
+  }
+  // Perceptual curve so 45-55% blends naturally with Rocket League audio and low slider values are truly quiet
+  function perceptualGain(master, channel) {
+    const m = Math.max(0, Math.min(1, Number(master) || 0));
+    const c = Math.max(0, Math.min(1, Number(channel) || 0));
+    if (m <= 0.005 || c <= 0.005) return 0;
+    return Math.pow(m, 1.55) * Math.pow(c, 1.45) * 0.78;
+  }
+
   async function playCrowdPop(evt) {
     const info = (typeof S !== 'undefined' && S && S.cpCrowd) ? S.cpCrowd : null;
-    const baseVol = evt && typeof evt.volume === 'number'
-      ? evt.volume
-      : (info && typeof info.volume === 'number' ? info.volume : 0.85);
-    if (baseVol <= 0.01) return;
-
     const type = (evt && evt.type) || 'goal';
-    if (type === 'kickoff') {
-      playUltrasWalkout(baseVol);
+    const isSave = type === 'save' || type === 'epic_save';
+    const isKickoff = type === 'kickoff';
+
+    const masterVol = getVol('volume', evt, info, 0.45);
+    const chanVol = isKickoff
+      ? getVol('ultrasVolume', evt, info, 0.65)
+      : isSave
+        ? getVol('saveVolume', evt, info, 0.70)
+        : getVol('goalVolume', evt, info, 0.75);
+    const effVol = perceptualGain(masterVol, chanVol);
+    if (effVol <= 0.004) return;
+
+    if (isKickoff) {
+      playUltrasWalkout(effVol);
       // Soft swell of the crowd roar right at the climax of the ultras buildup!
       const goalUrl = info && info.goalUrl;
       if (goalUrl) {
@@ -132,7 +176,7 @@
           const g = ac.createGain();
           const t0 = ac.currentTime + 3.7;
           g.gain.setValueAtTime(0.001, t0);
-          g.gain.linearRampToValueAtTime(baseVol * 0.42, t0 + 0.9);
+          g.gain.linearRampToValueAtTime(Math.min(0.6, effVol * 0.45), t0 + 0.9);
           g.gain.linearRampToValueAtTime(0.001, t0 + 3.2);
           src.connect(g);
           g.connect(ac.destination);
@@ -142,7 +186,6 @@
       return;
     }
 
-    const isSave = type === 'save' || type === 'epic_save';
     const url = isSave
       ? ((info && info.saveUrl) || (info && info.goalUrl))
       : (info && info.goalUrl);
@@ -154,7 +197,7 @@
       // Fallback HTML5 Audio if WebAudio failed to decode
       try {
         const a = new Audio(url);
-        a.volume = Math.max(0, Math.min(1, baseVol));
+        a.volume = Math.max(0, Math.min(0.95, effVol));
         a.play().catch(() => {});
       } catch { }
       return;
@@ -163,11 +206,11 @@
     const isClutch = !!(evt && (evt.overtime || (typeof evt.clock === 'number' && evt.clock <= 10)));
     const hype = (evt && Number(evt.hype)) || 2;
     let gainScale = 1.0;
-    if (type === 'save') gainScale = 0.70;
-    else if (type === 'epic_save') gainScale = 0.96;
-    else if (type === 'match_end') gainScale = 1.15;
-    else if (isClutch || hype >= 4) gainScale = 1.22;
-    else if (hype === 3) gainScale = 1.08;
+    if (type === 'save') gainScale = 0.78;
+    else if (type === 'epic_save') gainScale = 0.98;
+    else if (type === 'match_end') gainScale = 1.08;
+    else if (isClutch || hype >= 4) gainScale = 1.12;
+    else if (hype === 3) gainScale = 1.04;
 
     const src = ac.createBufferSource();
     src.buffer = buf;
@@ -175,14 +218,14 @@
     src.playbackRate.value = 0.975 + Math.random() * 0.05;
 
     const gain = ac.createGain();
-    gain.gain.value = Math.min(1.35, baseVol * gainScale);
+    gain.gain.value = Math.min(0.95, effVol * gainScale);
 
-    // Warm arena low-shelf boost for Overtime / 0-second / Grand Final eruptions!
+    // Subtle warm arena low-shelf boost for Overtime / 0-second / Grand Final eruptions!
     if (isClutch || hype >= 4 || type === 'match_end') {
       const eq = ac.createBiquadFilter();
       eq.type = 'lowshelf';
       eq.frequency.value = 180;
-      eq.gain.value = 4.5;
+      eq.gain.value = 2.5;
       src.connect(eq);
       eq.connect(gain);
     } else {
@@ -204,11 +247,19 @@
   }
   setTimeout(preloadCrowdAudio, 1200);
 
-  async function sendCrowdCmd(payload, toastMsg) {
+  async function sendCrowdCmd(payload, toastMsg, opts = {}) {
     if (!window.hub || typeof window.hub.placeBet !== 'function') return null;
+    const scroller = document.querySelector('.cp-wrap, .fifa-main, .plf-scroll');
+    const savedScroll = scroller ? scroller.scrollTop : 0;
     const res = await window.hub.placeBet({ kind: 'cr:' + JSON.stringify(payload), ref: 0, teamId: 0, stake: 0 });
     if (res && res.career) S = res;
-    if (typeof render === 'function') render();
+    if (!opts.skipRender && typeof render === 'function') {
+      render();
+      if (savedScroll > 0) {
+        const after = document.querySelector('.cp-wrap, .fifa-main, .plf-scroll');
+        if (after) after.scrollTop = savedScroll;
+      }
+    }
     if (toastMsg && typeof showToast === 'function') showToast(toastMsg);
     return res;
   }
@@ -216,7 +267,10 @@
   function renderCrowdPanelHtml() {
     const c = (typeof S !== 'undefined' && S && S.cpCrowd) ? S.cpCrowd : null;
     if (!c) return '';
-    const pct = Math.round((c.volume != null ? c.volume : 0.85) * 100);
+    const masterPct = Math.round(getVol('volume', null, c, 0.45) * 100);
+    const goalPct = Math.round(getVol('goalVolume', null, c, 0.75) * 100);
+    const savePct = Math.round(getVol('saveVolume', null, c, 0.70) * 100);
+    const ultrasPct = Math.round(getVol('ultrasVolume', null, c, 0.65) * 100);
     const nm = c.nextMatch || { active: false, label: 'LAN Mode' };
     return `
       <div class="cr-card" id="cr-lan-card">
@@ -225,7 +279,7 @@
           <span class="cr-badge ${nm.active ? 'on' : 'off'}">${nm.active ? '🔊 ' : '🔇 '}${String(nm.label || '').replace(/</g, '&lt;')}</span>
         </div>
         <div class="cr-sub">
-          Plays live crowd pops on Goals, Saves &amp; Epic Saves inside Rocket League during <b>Major Playoffs, Worlds, FIFAe World Cup &amp; LAN Cups</b> (silent in Online Opens).
+          Plays live crowd pops on Goals, Saves &amp; Epic Saves inside Rocket League during <b>Major Playoffs, 3v3 / 2v2 / 1v1 Worlds, FIFAe World Cup &amp; LAN Cups</b> (silent in Online Opens).
           ${c.dllInstalled ? '<span style="color:#4ade80;font-weight:800"> · BakkesMod plugin ready</span>' : '<span style="color:#fbbf24;font-weight:800"> · BakkesMod plugin pending</span>'}
         </div>
         <div class="cr-row">
@@ -235,10 +289,25 @@
           <button type="button" class="cr-btn ${c.ultrasWalkout ? 'on' : ''}" data-cr-ultras="${c.ultrasWalkout ? '0' : '1'}">🥁 Ultras Kickoff: ${c.ultrasWalkout ? 'ON' : 'OFF'}</button>
           <button type="button" class="cr-btn ${c.saves ? 'on' : ''}" data-cr-saves="${c.saves ? '0' : '1'}">🛡️ Save Pops: ${c.saves ? 'ON' : 'OFF'}</button>
         </div>
-        <div class="cr-row">
-          <label class="cr-vol">
-            Volume <input type="range" id="cr-vol-range" min="0" max="100" value="${pct}"> <span id="cr-vol-val">${pct}%</span>
+        <div class="cr-mixer">
+          <label class="cr-mix-row">
+            <span class="cr-mix-top"><span>🔊 Master Crowd Volume</span><span class="cr-mix-pct" data-cr-pct="volume">${masterPct}%</span></span>
+            <input type="range" data-cr-slider="volume" data-cr-op="set-vol" min="0" max="100" value="${masterPct}">
           </label>
+          <label class="cr-mix-row">
+            <span class="cr-mix-top"><span>⚽ Goal &amp; Shot Crowd</span><span class="cr-mix-pct" data-cr-pct="goalVolume">${goalPct}%</span></span>
+            <input type="range" data-cr-slider="goalVolume" data-cr-op="set-goal-vol" min="0" max="100" value="${goalPct}">
+          </label>
+          <label class="cr-mix-row">
+            <span class="cr-mix-top"><span>🛡️ Save &amp; Epic Save Crowd</span><span class="cr-mix-pct" data-cr-pct="saveVolume">${savePct}%</span></span>
+            <input type="range" data-cr-slider="saveVolume" data-cr-op="set-save-vol" min="0" max="100" value="${savePct}">
+          </label>
+          <label class="cr-mix-row">
+            <span class="cr-mix-top"><span>🥁 Ultras Kickoff Volume</span><span class="cr-mix-pct" data-cr-pct="ultrasVolume">${ultrasPct}%</span></span>
+            <input type="range" data-cr-slider="ultrasVolume" data-cr-op="set-ultras-vol" min="0" max="100" value="${ultrasPct}">
+          </label>
+        </div>
+        <div class="cr-row">
           <button type="button" class="cr-btn gold" data-cr-test="goal">⚽ Test Goal Pop</button>
           <button type="button" class="cr-btn gold" data-cr-test="ot">🔥 Test OT Eruption</button>
           <button type="button" class="cr-btn" data-cr-test="epic_save">🛡️ Test Epic Save</button>
@@ -247,20 +316,37 @@
       </div>`;
   }
 
-  // Inject LAN Crowd Pops panel inside the Career+ tab (and Socials left column footer if desired)
+  // Inject LAN Crowd Pops mixer inside BOTH Career+ tab (right column — zero blank gaps!) AND Setup tab
   if (typeof tabInnerHtml === 'function') {
     const origTab = tabInnerHtml;
     tabInnerHtml = function (t) {
       const h = origTab.apply(this, arguments);
-      if (t !== 'careerplus') return h;
+      const curTab = t || (typeof tab !== 'undefined' ? tab : '');
+      if (curTab !== 'careerplus' && curTab !== 'setup') return h;
       const card = renderCrowdPanelHtml();
       if (!card) return h;
       const tpl = document.createElement('template');
       tpl.innerHTML = h;
-      const wrap = tpl.content.querySelector('.cp-wrap') || tpl.content.firstElementChild;
-      if (wrap) wrap.insertAdjacentHTML('beforeend', card);
-      else return h + card;
-      return tpl.innerHTML;
+      if (curTab === 'careerplus') {
+        const rightCol = tpl.content.querySelector('.cp-col[data-cp-col="right"]');
+        if (rightCol) {
+          rightCol.insertAdjacentHTML('beforeend', card);
+          return tpl.innerHTML;
+        }
+        const singleVis = tpl.content.querySelector('.cp-page.single .cp-box.vis');
+        if (singleVis && singleVis.parentNode) {
+          singleVis.parentNode.insertAdjacentHTML('beforeend', card);
+          return tpl.innerHTML;
+        }
+        // Only show on All Controls & Visuals & Theme (keep Notifications / My Player subtabs clean!)
+        if (tpl.content.querySelector('.cp-page.single')) return h;
+        const wrap = tpl.content.querySelector('.cp-wrap');
+        if (wrap) {
+          wrap.insertAdjacentHTML('beforeend', card);
+          return tpl.innerHTML;
+        }
+      }
+      return h + '<div style="margin:12px 0">' + card + '</div>';
     };
   }
 
@@ -300,16 +386,24 @@
 
   document.addEventListener('input', (e) => {
     const t = e.target;
-    if (t && t.id === 'cr-vol-range') {
-      const lbl = document.getElementById('cr-vol-val');
+    if (t && t.dataset && t.dataset.crSlider) {
+      const key = t.dataset.crSlider;
+      const v = Number(t.value) / 100;
+      writeSavedVol(key, v);
+      if (typeof S !== 'undefined' && S && S.cpCrowd) S.cpCrowd[key] = v;
+      const lbl = document.querySelector(`[data-cr-pct="${key}"]`);
       if (lbl) lbl.textContent = t.value + '%';
     }
   }, true);
 
   document.addEventListener('change', async (e) => {
     const t = e.target;
-    if (t && t.id === 'cr-vol-range') {
-      await sendCrowdCmd({ op: 'set-vol', volume: Number(t.value) / 100 });
+    if (t && t.dataset && t.dataset.crSlider && t.dataset.crOp) {
+      const key = t.dataset.crSlider;
+      const v = Number(t.value) / 100;
+      writeSavedVol(key, v);
+      // Persist silently without calling render() so scroll position NEVER jumps back to top!
+      await sendCrowdCmd({ op: t.dataset.crOp, volume: v }, null, { skipRender: true });
     }
   }, true);
 

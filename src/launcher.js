@@ -12,7 +12,8 @@ const CANDIDATE_EXES = [
   path.join(process.env.LOCALAPPDATA || '', 'Programs', 'RL Career Hub', 'RL Career Hub.exe'),
 ].filter(Boolean);
 
-const WAIT_MS = 20 * 60 * 1000;
+const WAIT_MS = 10 * 60 * 1000;
+const ERR_TIMEOUT_MS = 30 * 1000;
 const LOG = path.join(process.env.TEMP || '.', 'rlcareerplus.log');
 const say = (m) => {
   console.log('[RL Career+]', m);
@@ -159,37 +160,101 @@ function openInspectorWs(wsUrl) {
   const childEnv = { ...process.env };
   delete childEnv.ELECTRON_RUN_AS_NODE;
   say(`Launching ${exe} (--inspect=${port})`);
-  spawn(exe, [`--inspect=${port}`], { detached: true, stdio: 'ignore', cwd: path.dirname(exe), env: childEnv }).unref();
+  const child = spawn(exe, [`--inspect=${port}`], { detached: true, stdio: 'ignore', cwd: path.dirname(exe), env: childEnv });
+  let childExited = false;
+  child.on('exit', () => { childExited = true; });
+  child.unref();
 
-  const wsUrl = await waitInspectorUrl(port);
-  const ws = await openInspectorWs(wsUrl);
-
+  let ws = null;
   let id = 0;
+  let latestContextId = null;
   const pending = new Map();
-  ws.onmessage = (m) => {
-    const msg = JSON.parse(m.data);
-    if (pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+
+  const connectWs = async () => {
+    try { if (ws) ws.close(); } catch {}
+    pending.clear();
+    latestContextId = null;
+    const wsUrl = await waitInspectorUrl(port);
+    ws = await openInspectorWs(wsUrl);
+    ws.onmessage = (m) => {
+      try {
+        const msg = JSON.parse(m.data);
+        if (msg.method === 'Runtime.executionContextCreated' && msg.params && msg.params.context) {
+          latestContextId = msg.params.context.id;
+        } else if (msg.method === 'Runtime.executionContextDestroyed' && msg.params && msg.params.executionContextId === latestContextId) {
+          latestContextId = null;
+        }
+        if (msg.id != null && pending.has(msg.id)) {
+          pending.get(msg.id)(msg);
+          pending.delete(msg.id);
+        }
+      } catch {}
+    };
+    try { ws.send(JSON.stringify({ id: ++id, method: 'Runtime.enable' })); } catch {}
   };
+
+  await connectWs();
+
   const evalRemote = () => new Promise((res) => {
     const reqId = ++id;
-    pending.set(reqId, (msg) => res(msg.result && msg.result.result ? msg.result.result.value : JSON.stringify(msg)));
-    ws.send(JSON.stringify({ id: reqId, method: 'Runtime.evaluate', params: { expression: remoteEvalExpr(), includeCommandLineAPI: true, returnByValue: true } }));
+    const to = setTimeout(() => {
+      if (pending.has(reqId)) {
+        pending.delete(reqId);
+        res('wait-timeout');
+      }
+    }, 3000);
+    pending.set(reqId, (msg) => {
+      clearTimeout(to);
+      if (msg && msg.error) return res('cdp-error: ' + (msg.error.message || JSON.stringify(msg.error)));
+      res(msg && msg.result && msg.result.result ? msg.result.result.value : JSON.stringify(msg));
+    });
+    const params = { expression: remoteEvalExpr(), includeCommandLineAPI: true, returnByValue: true };
+    if (latestContextId != null) params.contextId = latestContextId;
+    try {
+      ws.send(JSON.stringify({ id: reqId, method: 'Runtime.evaluate', params }));
+    } catch (e) {
+      clearTimeout(to);
+      pending.delete(reqId);
+      res('cdp-error: ' + e.message);
+    }
   });
+
+  const isChildAlive = () => {
+    if (childExited || !child.pid) return false;
+    try { process.kill(child.pid, 0); return true; } catch { childExited = true; return false; }
+  };
 
   const t0 = Date.now();
   let last = '';
-  while (Date.now() - t0 < WAIT_MS) {
+  let cdpErrStreak = 0;
+  let badSince = 0;
+  while (Date.now() - t0 < WAIT_MS && isChildAlive()) {
     let status;
     try { status = await evalRemote(); } catch (e) { status = 'error: ' + e.message; }
     if (status !== last) { say('status: ' + status); last = status; }
     if (status === 'wrapped' || status === 'already' || String(status).startsWith('error')) break;
-    if (status === 'wait-require' && Date.now() - t0 > 15000) break;
-    await sleep(Date.now() - t0 < 4000 ? 100 : 300);
+    const isBad = String(status).startsWith('cdp-error:') || status === 'wait-timeout' || status === 'wait-require';
+    if (isBad) {
+      if (!badSince) badSince = Date.now();
+      if (Date.now() - badSince > ERR_TIMEOUT_MS) break;
+      cdpErrStreak++;
+      if (cdpErrStreak >= 4) {
+        cdpErrStreak = 0;
+        try { await connectWs(); } catch {}
+      }
+    } else {
+      cdpErrStreak = 0;
+      badSince = 0;
+    }
+    await sleep(Date.now() - t0 < 4000 ? 100 : 350);
   }
 
-  try { ws.close(); } catch {}
-  say(last === 'wrapped' || last === 'already' ? 'RL Career+ active!' : 'Ended with: ' + last);
-  process.exit(last === 'wrapped' || last === 'already' ? 0 : 1);
+  try { if (ws) ws.close(); } catch {}
+  const ok = last === 'wrapped' || last === 'already';
+  // If the user closed the beta gate / update window before entering the game, exit cleanly without a scary error dialog
+  const userClosed = !ok && !isChildAlive();
+  say(ok ? 'RL Career+ active!' : 'Ended with: ' + (userClosed ? 'child-exited' : last));
+  process.exit(ok || userClosed ? 0 : 1);
 })().catch((e) => {
   say('Failed: ' + e.message);
   process.exit(1);

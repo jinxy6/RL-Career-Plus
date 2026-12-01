@@ -92,6 +92,7 @@
     .cp-subtab.on{background:linear-gradient(135deg,#0284c7,#00d4ff);border-color:#67e8f9;color:#041621}
     .cp-page{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
     .cp-page.single{grid-template-columns:1fr}
+    .cp-col{display:flex;flex-direction:column;gap:14px;min-width:0}
     @media(max-width:960px){.cp-page{grid-template-columns:1fr}}
     .cp-box{padding:15px 17px;border-radius:10px;border:1px solid #243850;border-top:3px solid #00d4ff;
       background:linear-gradient(180deg,color-mix(in srgb,#00d4ff 7%,#111824),#0e1520);box-shadow:0 8px 24px rgba(0,0,0,.35)}
@@ -195,22 +196,49 @@
     .cp-mo-empty{display:flex;align-items:center;gap:10px;padding:10px;border-radius:7px;height:100%;
       background:linear-gradient(135deg,rgba(0,180,255,.12),rgba(139,92,246,.14));border:1px solid rgba(56,226,255,.28)}
     .cp-mo-empty .crest{width:36px!important;height:38px!important;flex:none}
-    #toast-root,.toast-root{z-index:999!important}
-    .cp-bet-toast{display:flex;align-items:center;gap:10px;border-left:4px solid #38e2ff!important;text-shadow:0 1px 2px #000}
-    .cp-bet-toast.win{border-left-color:#22c55e!important;background:linear-gradient(90deg,rgba(21,128,61,.92),rgba(16,28,24,.96))!important;box-shadow:0 8px 26px rgba(34,197,94,.28)!important}
-    .cp-bet-toast.loss{border-left-color:#ef4444!important;background:linear-gradient(90deg,rgba(153,27,27,.9),rgba(28,16,20,.96))!important}
-    .cp-bet-toast.void{border-left-color:#f59e0b!important;background:linear-gradient(90deg,rgba(146,64,14,.88),rgba(24,22,18,.96))!important}
-    .cp-bet-toast.auto{border-left-color:#00d4ff!important;background:linear-gradient(90deg,rgba(2,132,199,.88),rgba(14,24,36,.96))!important;box-shadow:0 8px 26px rgba(0,212,255,.24)!important}
-    .cp-bet-toast.peak{border-left-color:#f59e0b!important;background:linear-gradient(90deg,rgba(180,83,9,.9),rgba(26,20,14,.96))!important;box-shadow:0 8px 26px rgba(245,158,11,.25)!important}
-    .cp-bet-toast.player{border-left-color:#a855f7!important;background:linear-gradient(90deg,rgba(126,34,206,.88),rgba(20,16,32,.96))!important;box-shadow:0 8px 26px rgba(168,85,247,.25)!important}
-    .cp-bet-toast.mail{border-left-color:#38e2ff!important;background:linear-gradient(90deg,rgba(14,116,144,.92),rgba(12,22,35,.97))!important;box-shadow:0 8px 26px rgba(56,226,255,.24)!important}
-    .cp-bet-toast.chat{border-left-color:#c084fc!important;background:linear-gradient(90deg,rgba(107,33,168,.92),rgba(20,15,34,.97))!important;box-shadow:0 8px 26px rgba(192,132,252,.26)!important}
-    .cp-bet-toast .crest,.cp-bet-toast .cp-toast-face{width:28px!important;height:30px!important;font-size:10px!important;flex:none}
-    .cp-bet-toast .crest.logo,.cp-bet-toast .cp-toast-face{width:28px!important;height:28px!important;border-radius:50%!important;overflow:hidden}
-    .cp-bt-top{font-size:12.5px;font-weight:800;color:#fff;display:flex;align-items:center;justify-content:space-between;gap:8px}
-    .cp-bt-sub{font-size:11px;color:#d6e4f2}
-    .toast:not(.cp-bet-toast){background:#141d2b!important;border:1px solid #27374d!important;box-shadow:inset 4px 0 0 #38e2ff,0 8px 24px rgba(0,0,0,.45)!important;color:#f1f6fd!important;text-shadow:0 1px 2px #000}
-    .toast.err:not(.cp-bet-toast){background:#221418!important;border:1px solid #4c2329!important;box-shadow:inset 4px 0 0 #ef4444,0 8px 24px rgba(0,0,0,.45)!important}
+    #toast-root,.toast-root{
+      position:fixed!important;right:18px!important;bottom:18px!important;top:auto!important;left:auto!important;
+      width:min(400px,calc(100vw - 36px))!important;max-width:calc(100vw - 36px)!important;
+      max-height:calc(100vh - 96px)!important;display:flex!important;flex-direction:column-reverse!important;
+      gap:9px!important;padding:0!important;margin:0!important;z-index:99998!important;
+      pointer-events:none!important;overflow:visible!important}
+    @keyframes cpToastIn{0%{opacity:0;transform:translateX(26px) scale(.96)}100%{opacity:1;transform:none}}
+    @keyframes cpToastBar{0%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+    .toast,.cp-bet-toast{
+      position:relative!important;pointer-events:auto!important;cursor:pointer!important;
+      width:100%!important;max-width:100%!important;box-sizing:border-box!important;margin:0!important;
+      display:flex!important;align-items:center!important;gap:11px!important;
+      padding:11px 14px 13px!important;border-radius:11px!important;overflow:hidden!important;
+      background:linear-gradient(135deg,rgba(14,23,39,.96),rgba(9,15,26,.98))!important;
+      border:1px solid rgba(56,226,255,.32)!important;border-left:4px solid #00d4ff!important;
+      box-shadow:0 14px 34px rgba(0,0,0,.58),0 0 18px rgba(0,212,255,.12)!important;
+      color:#f1f6fd!important;text-shadow:0 1px 2px rgba(0,0,0,.85)!important;
+      backdrop-filter:blur(10px)!important;
+      animation:cpToastIn .22s cubic-bezier(.16,1,.3,1) forwards!important;
+      transition:opacity .24s ease,transform .24s ease!important}
+    .toast.out,.cp-bet-toast.out{opacity:0!important;transform:translateX(24px) scale(.96)!important}
+    .toast:hover,.cp-bet-toast:hover{border-color:rgba(103,232,249,.65)!important;transform:translateY(-1px)!important}
+    .cp-toast-bar{position:absolute;left:0;right:0;bottom:0;height:2.5px;transform-origin:left center;
+      background:linear-gradient(90deg,var(--t-acc,#00d4ff),rgba(255,255,255,.45));
+      animation:cpToastBar 4.4s linear forwards}
+    .cp-toast-ico{width:32px;height:32px;border-radius:8px;flex:none;display:grid;place-items:center;font-size:16px;
+      background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14)}
+    .cp-toast-x{flex:none;align-self:flex-start;font:800 11px/1 sans-serif;color:#7f9ab8;opacity:.7;padding:2px 4px}
+    .toast:hover .cp-toast-x,.cp-bet-toast:hover .cp-toast-x{color:#fff;opacity:1}
+    .cp-bet-toast.win{--t-acc:#22c55e;border-left-color:#22c55e!important;border-color:rgba(74,222,128,.45)!important;
+      background:linear-gradient(125deg,rgba(16,58,34,.96),rgba(10,19,22,.98))!important;box-shadow:0 14px 34px rgba(0,0,0,.58),0 0 22px rgba(34,197,94,.2)!important}
+    .cp-bet-toast.loss,.toast.err,.toast.error{--t-acc:#ef4444;border-left-color:#ef4444!important;border-color:rgba(248,113,113,.45)!important;
+      background:linear-gradient(125deg,rgba(78,18,24,.96),rgba(20,12,16,.98))!important;box-shadow:0 14px 34px rgba(0,0,0,.58),0 0 20px rgba(239,68,68,.2)!important}
+    .cp-bet-toast.void,.cp-bet-toast.peak{--t-acc:#f59e0b;border-left-color:#f59e0b!important;border-color:rgba(251,191,36,.45)!important;
+      background:linear-gradient(125deg,rgba(72,40,10,.96),rgba(20,17,12,.98))!important;box-shadow:0 14px 34px rgba(0,0,0,.58),0 0 20px rgba(245,158,11,.2)!important}
+    .cp-bet-toast.auto,.cp-bet-toast.mail{--t-acc:#00d4ff;border-left-color:#00d4ff!important;
+      background:linear-gradient(125deg,rgba(10,48,74,.96),rgba(10,18,30,.98))!important}
+    .cp-bet-toast.player,.cp-bet-toast.chat{--t-acc:#a855f7;border-left-color:#a855f7!important;border-color:rgba(192,132,252,.45)!important;
+      background:linear-gradient(125deg,rgba(56,22,88,.96),rgba(15,13,28,.98))!important;box-shadow:0 14px 34px rgba(0,0,0,.58),0 0 22px rgba(168,85,247,.22)!important}
+    .cp-bet-toast .crest,.cp-bet-toast .cp-toast-face{width:30px!important;height:30px!important;font-size:10px!important;flex:none}
+    .cp-bet-toast .crest.logo,.cp-bet-toast .cp-toast-face{width:30px!important;height:30px!important;border-radius:50%!important;overflow:hidden}
+    .cp-bt-top{font-size:12px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;color:#fff;display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .cp-bt-sub{font-size:12px;color:#d6e4f2;line-height:1.35;margin-top:3px;word-break:break-word}
     body.cp-themed .win-banner{background:#221317!important;border:1px solid #6b232a!important;box-shadow:inset 3px 0 0 #ef4444!important;color:#fca5a5!important;border-radius:7px!important}
     body.cp-themed .win-banner.soon{background:#261e10!important;border:1px solid #75561c!important;box-shadow:inset 3px 0 0 #f59e0b!important;color:#fcd34d!important}
     body.cp-themed .win-banner.open{background:#12211b!important;border:1px solid #26563f!important;box-shadow:inset 3px 0 0 #22c55e!important;color:#7ee787!important}
@@ -907,8 +935,78 @@
     @keyframes cpHomeRise{0%{opacity:0;transform:translateY(18px) scale(.985)}100%{opacity:1;transform:none}}
     @keyframes cpDoorRise{0%{opacity:0;transform:translateY(24px) scale(.97)}100%{opacity:1;transform:none}}
     #cp-home-curtain{position:fixed;inset:0;z-index:9999;pointer-events:none;
-      background:radial-gradient(circle at 50% 44%,rgba(0,212,255,.22),rgba(168,85,247,.12) 32%,#04070d 68%);
-      animation:cpCurtainLift .95s cubic-bezier(.16,1,.3,1) forwards}
+      background:#060b14;
+      animation:cpCurtainLift .36s cubic-bezier(.16,1,.3,1) forwards}
+
+    /* === BETA.36 START MENU (.pm), MODE PICKER & LOAD SAVE (.pl-screen) DARK ESPORTS OVERHAUL === */
+    body.cp-themed .pm{background:linear-gradient(180deg,rgba(6,11,20,.62) 0%,rgba(6,10,18,.78) 55%,rgba(4,7,14,.92) 100%)!important}
+    body.cp-themed .pm-crumb{background:linear-gradient(90deg,rgba(0,212,255,.22),rgba(14,24,42,.92))!important;border:1px solid rgba(56,226,255,.45)!important;
+      color:#7ee8fa!important;box-shadow:0 6px 20px rgba(0,0,0,.45)!important;letter-spacing:.12em!important}
+    body.cp-themed .pm-crumb-a{color:#9cc2e4!important}
+    body.cp-themed .pm-crumb-b{color:#ffffff!important}
+    body.cp-themed .pm-tile{
+      --cp-pm:#00d4ff;position:relative!important;overflow:hidden!important;
+      background:linear-gradient(155deg,rgba(14,23,38,.94) 0%,rgba(9,15,26,.97) 100%)!important;
+      border:1px solid rgba(56,226,255,.22)!important;border-radius:12px!important;
+      box-shadow:inset 0 3px 0 var(--cp-pm),0 18px 40px rgba(0,0,0,.55)!important;
+      transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease!important}
+    body.cp-themed .pm-tile.pm-door-load{--cp-pm:#fbbf24}
+    body.cp-themed .pm-tile.pm-door-world,body.cp-themed .pm-tile.pm-player{--cp-pm:#a855f7}
+    body.cp-themed .pm-tile:hover{
+      transform:translateY(-4px)!important;border-color:var(--cp-pm)!important;
+      box-shadow:inset 0 3px 0 var(--cp-pm),0 22px 46px rgba(0,0,0,.68),0 0 26px color-mix(in srgb,var(--cp-pm) 28%,transparent)!important}
+    body.cp-themed .pm-tile .pm-text{position:relative!important;z-index:3!important;display:flex!important;flex-direction:column!important;height:100%!important;gap:8px!important}
+    body.cp-themed .pm-tile .pm-title{
+      color:#fff!important;text-shadow:0 3px 12px rgba(0,0,0,.85)!important;
+      background:linear-gradient(180deg,#ffffff 30%,color-mix(in srgb,var(--cp-pm) 65%,#ffffff) 100%);
+      -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+    body.cp-themed .pm-tile .pm-desc{color:#c4d8ec!important;text-shadow:0 2px 6px rgba(0,0,0,.9)!important;max-width:52%!important;font-size:13.5px!important;line-height:1.42!important}
+    body.cp-themed .pm-tile .pm-art{z-index:2!important;pointer-events:none!important}
+    .cp-pm-cta{
+      margin-top:auto;align-self:flex-start;pointer-events:none;
+      display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:7px;
+      background:rgba(6,12,22,.88);border:1px solid color-mix(in srgb,var(--cp-pm) 55%,transparent);
+      color:var(--cp-pm);font:900 11px/1.1 inherit;letter-spacing:.12em;text-transform:uppercase;
+      box-shadow:0 6px 18px rgba(0,0,0,.45);transition:transform .16s ease,background .16s ease}
+    body.cp-themed .pm-tile:hover .cp-pm-cta{background:var(--cp-pm);color:#04111d;transform:translateX(3px)}
+    body.cp-themed .pm-foot{
+      background:rgba(9,16,28,.92)!important;border:1px solid rgba(56,226,255,.26)!important;
+      border-radius:10px!important;box-shadow:0 12px 30px rgba(0,0,0,.5)!important;backdrop-filter:none!important}
+    /* Load Save screen (.pl-screen / .pl-panel) Dark Esports Overhaul */
+    body.cp-themed .pl-screen{background:linear-gradient(180deg,rgba(6,11,20,.65) 0%,rgba(5,9,17,.88) 100%)!important}
+    body.cp-themed .pl-panel{
+      background:linear-gradient(180deg,#0f1929 0%,#0a1220 100%)!important;
+      border:1px solid #263d5a!important;border-radius:12px!important;overflow:hidden!important;
+      box-shadow:inset 0 3px 0 #00d4ff,0 24px 60px rgba(0,0,0,.68)!important}
+    body.cp-themed .pl-title{
+      background:linear-gradient(90deg,#0b1524 0%,#13243b 50%,#0b1524 100%)!important;
+      color:#38e2ff!important;border-bottom:1px solid #223854!important;letter-spacing:.16em!important;
+      text-shadow:0 0 14px rgba(56,226,255,.35)!important}
+    body.cp-themed .pl-head{
+      background:rgba(15,25,42,.88)!important;border-bottom:1px solid #1e324a!important;color:#eef4fc!important}
+    body.cp-themed .pl-table{background:transparent!important}
+    body.cp-themed .pl-cols{
+      background:#0c1524!important;color:#7fa3c4!important;border-bottom:1px solid #1f334c!important;
+      font-weight:800!important;letter-spacing:.08em!important;text-transform:uppercase!important}
+    body.cp-themed .pl-row{
+      background:rgba(16,26,42,.62)!important;color:#dbe9f7!important;border-bottom:1px solid rgba(56,226,255,.08)!important;
+      transition:background .12s ease,box-shadow .12s ease!important}
+    body.cp-themed .pl-row:hover{background:rgba(24,42,68,.85)!important}
+    body.cp-themed .pl-row.on{
+      background:linear-gradient(90deg,rgba(0,212,255,.20) 0%,rgba(16,38,62,.92) 45%,rgba(14,26,44,.94) 100%)!important;
+      color:#ffffff!important;box-shadow:inset 4px 0 0 #00d4ff!important}
+    body.cp-themed .pl-row.on .pl-name,body.cp-themed .pl-row.on .pl-team,body.cp-themed .pl-row.on .pl-when,body.cp-themed .pl-row.on .pl-n{color:#ffffff!important}
+    body.cp-themed .pre-save-mode.manager{
+      background:rgba(2,132,199,.28)!important;border:1px solid rgba(56,226,255,.6)!important;color:#7ee8fa!important;font-weight:900!important}
+    body.cp-themed .pre-save-mode.player{
+      background:rgba(124,58,237,.32)!important;border:1px solid rgba(192,132,252,.65)!important;color:#e9d5ff!important;font-weight:900!important}
+    body.cp-themed .pl-act{
+      background:#152236!important;border:1px solid #2c4666!important;color:#d6e8f8!important;border-radius:6px!important;font-weight:800!important}
+    body.cp-themed .pl-act:hover:not(:disabled){border-color:#38e2ff!important;color:#fff!important;background:#1c314e!important}
+    body.cp-themed .pl-act.danger{background:rgba(185,28,28,.24)!important;border-color:rgba(248,113,113,.55)!important;color:#fca5a5!important}
+    body.cp-themed .pl-act.danger:hover{background:#dc2626!important;color:#fff!important}
+    body.cp-themed .pre-back,body.cp-themed .pl-hint{color:#c4daef!important}
+    body.cp-themed .pre-key{background:#122034!important;border:1px solid #305074!important;color:#7ee8fa!important}
     .pre.cp-home.cp-anim .cp-home-hero{opacity:0;animation:cpHomeRise .7s cubic-bezier(.16,1,.3,1) .05s forwards}
     .pre.cp-home.cp-anim .pre-door{opacity:0;animation:cpDoorRise .68s cubic-bezier(.16,1,.3,1) forwards}
     .pre.cp-home.cp-anim .pre-door:nth-child(1){animation-delay:.12s}
@@ -916,7 +1014,8 @@
     .pre.cp-home.cp-anim .pre-door:nth-child(3){animation-delay:.28s}
     .pre.cp-home.cp-anim .pre-foot{opacity:0;animation:cpHomeRise .62s cubic-bezier(.16,1,.3,1) .34s forwards}
     /* ---- Clickable Top-Left Player Profile & Live RL Title Preview ---- */
-    .ident-wrap{cursor:pointer;transition:filter .16s ease,transform .16s ease}
+    .ident-wrap,.ident,.ident *{-webkit-app-region:no-drag!important;cursor:pointer!important;pointer-events:auto!important}
+    .ident-wrap{transition:filter .16s ease,transform .16s ease}
     .ident-wrap:hover{filter:drop-shadow(0 0 12px rgba(56,226,255,.45));transform:translateY(-1px)}
     .cp-tcard{margin:14px 0 8px;padding:13px 14px;border-radius:10px;background:linear-gradient(180deg,#0f1827,#0a111d);border:1px solid #243a56}
     .cp-tcard-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}
@@ -1022,6 +1121,50 @@
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('visibilitychange', syncMatchIdle);
   }
+  st.textContent += `
+    /* === GLOBAL BROADCAST NOTIFICATIONS OVERHAUL (NEVER OFF-SCREEN) === */
+    #toast-root{
+      position:fixed!important;right:18px!important;bottom:18px!important;top:auto!important;left:auto!important;
+      width:min(400px,calc(100vw - 36px))!important;max-width:calc(100vw - 36px)!important;
+      max-height:calc(100vh - 92px)!important;display:flex!important;flex-direction:column-reverse!important;
+      gap:10px!important;z-index:99999!important;pointer-events:none!important;overflow:hidden!important;padding:0!important;margin:0!important}
+    @keyframes cpToastIn{0%{opacity:0;transform:translateX(26px) scale(.96)}100%{opacity:1;transform:none}}
+    @keyframes cpToastOut{0%{opacity:1;transform:none}100%{opacity:0;transform:translateX(26px) scale(.96)}}
+    @keyframes cpToastBar{0%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+    #toast-root .toast,#toast-root .cp-bet-toast{
+      position:relative!important;pointer-events:auto!important;cursor:pointer!important;
+      width:100%!important;max-width:100%!important;box-sizing:border-box!important;
+      display:flex!important;align-items:flex-start!important;gap:11px!important;
+      padding:12px 34px 14px 14px!important;margin:0!important;border-radius:11px!important;
+      background:linear-gradient(135deg,rgba(15,24,40,.97) 0%,rgba(9,15,26,.98) 100%)!important;
+      border:1px solid rgba(56,226,255,.32)!important;border-left:4px solid var(--cp-tcol,#38e2ff)!important;
+      box-shadow:0 14px 34px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.04) inset!important;
+      color:#eef5ff!important;font:700 12.5px/1.4 inherit!important;overflow:hidden!important;
+      word-break:break-word!important;animation:cpToastIn .22s cubic-bezier(.16,1,.3,1) forwards!important}
+    #toast-root .toast.out,#toast-root .cp-bet-toast.out{animation:cpToastOut .24s ease forwards!important}
+    #toast-root .toast.error,#toast-root .cp-bet-toast.loss{--cp-tcol:#fb7185;border-color:rgba(251,113,133,.42)!important}
+    #toast-root .toast.ok,#toast-root .cp-bet-toast.win,#toast-root .cp-bet-toast.auto{--cp-tcol:#4ade80;border-color:rgba(74,222,128,.42)!important}
+    #toast-root .cp-bet-toast.gold,#toast-root .cp-bet-toast.peak{--cp-tcol:#fbbf24;border-color:rgba(251,191,36,.48)!important}
+    #toast-root .cp-bet-toast.purple{--cp-tcol:#c084fc;border-color:rgba(192,132,252,.45)!important}
+    .cp-ntf-ico{flex:none;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font-size:15px;
+      background:color-mix(in srgb,var(--cp-tcol,#38e2ff) 16%,rgba(8,14,24,.9));
+      border:1px solid color-mix(in srgb,var(--cp-tcol,#38e2ff) 42%,transparent)}
+    .cp-ntf-body{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+    .cp-bt-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#9cc2e6}
+    .cp-ntf-pill{padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:900;
+      background:color-mix(in srgb,var(--cp-tcol,#38e2ff) 18%,transparent);
+      border:1px solid color-mix(in srgb,var(--cp-tcol,#38e2ff) 48%,transparent);
+      color:var(--cp-tcol,#7ee8fa);white-space:nowrap}
+    .cp-bt-sub{font-size:12.5px;font-weight:700;color:#f1f6fd;line-height:1.38;word-break:break-word}
+    .cp-ntf-x{position:absolute;top:7px;right:8px;width:22px;height:22px;border-radius:6px;border:none;background:transparent;
+      color:#7f9bb8;font-size:14px;font-weight:900;line-height:1;cursor:pointer;display:grid;place-items:center}
+    .cp-ntf-x:hover{background:rgba(255,255,255,.1);color:#fff}
+    .cp-ntf-bar{position:absolute;left:0;right:0;bottom:0;height:3px;transform-origin:left center;
+      background:linear-gradient(90deg,var(--cp-tcol,#38e2ff),rgba(255,255,255,.45));
+      animation:cpToastBar var(--cp-tdur,4.4s) linear forwards}
+    /* Ensure Pro Life & Career+ full-height containers always scroll smoothly */
+    .fifa-main:has(.plf-scroll){overflow:hidden!important;display:flex!important;flex-direction:column!important;min-height:0!important;padding:0!important}
+  `;
   document.head.appendChild(st);
 
   function getPronouns() {
@@ -1077,7 +1220,7 @@
   }
 
   function setPref(key, val) {
-    try { localStorage.setItem('cp_pref_' + key, val ? '1' : '0'); } catch {}
+    try { localStorage.setItem('cp_pref_' + key, val ? '1' : '0'); } catch { }
     applyPrefs();
   }
 
@@ -1101,6 +1244,8 @@
       autoTrain: c.autoTrain !== false,
       autoFill: c.autoFill !== false,
       skipCapped: c.skipCapped !== false,
+      fixTitles: c.fixTitles !== false,
+      intercontinental: c.intercontinental !== false,
       sessions: c.sessions || 0,
       lastAutoDate: c.lastAutoDate || null,
       lastNotice: c.lastNotice || null,
@@ -1137,7 +1282,16 @@
   }
 
   function allEditablePlayers() {
-    return squadPlayers().concat(nationalPlayers());
+    const base = squadPlayers().concat(nationalPlayers());
+    if (typeof S !== 'undefined' && S && S.career && S.career.userPlayerId != null) {
+      const uid = S.career.userPlayerId;
+      const me = (S.career.players || []).find((p) => p && (p.id === uid || p.isUser));
+      if (me) {
+        const rest = base.filter((p) => p && p.id !== me.id);
+        return typeof isPlayerMode === 'function' && isPlayerMode() ? [me].concat(rest) : base.some((p) => p && p.id === me.id) ? base : [me].concat(base);
+      }
+    }
+    return base;
   }
 
   function dismissOverlays() {
@@ -1200,23 +1354,60 @@
   }
 
   function showRichToast(item) {
-    const root = document.getElementById('toast-root');
-    if (!root || typeof document.createElement !== 'function') {
-      if (typeof showToast === 'function') showToast(item.plain || item.head, item.cls === 'loss' ? 'error' : undefined);
-      return;
+    let root = document.getElementById('toast-root');
+    if (!root && document.body && typeof document.createElement === 'function') {
+      root = document.createElement('div');
+      root.id = 'toast-root';
+      document.body.appendChild(root);
     }
+    if (!root || typeof document.createElement !== 'function') return;
+    // Cap visible notifications at 4 so stack never overflows the viewport
+    while (root.children.length >= 4) {
+      root.removeChild(root.firstElementChild);
+    }
+    const cls = item.cls || 'auto';
+    const col = item.col || (cls === 'loss' || cls === 'error' ? '#fb7185' : cls === 'win' || cls === 'ok' || cls === 'auto' ? '#4ade80' : cls === 'gold' || cls === 'peak' ? '#fbbf24' : cls === 'purple' ? '#c084fc' : '#38e2ff');
+    const dur = Math.max(2400, Number(item.duration) || 4500);
+    const ico = item.logo || ('<div class="cp-ntf-ico">' + (item.icon || (cls === 'loss' ? '⚠️' : cls === 'win' ? '🏆' : cls === 'gold' || cls === 'peak' ? '🔥' : cls === 'purple' ? '📺' : '⚡')) + '</div>');
     const el = document.createElement('div');
-    el.className = 'toast cp-bet-toast ' + item.cls;
-    el.innerHTML = (item.logo || '')
-      + '<div style="min-width:0;flex:1"><div class="cp-bt-top"><span>' + esc(item.head) + '</span>'
-      + '<span style="color:' + item.col + '">' + esc(item.amt || '') + '</span></div>'
+    el.className = 'toast cp-bet-toast ' + cls;
+    el.style.setProperty('--cp-tcol', col);
+    el.style.setProperty('--cp-tdur', (dur / 1000).toFixed(2) + 's');
+    el.title = 'Click to dismiss';
+    el.innerHTML = ico
+      + '<div class="cp-ntf-body"><div class="cp-bt-top"><span>' + esc(item.head || 'RL CAREER+') + '</span>'
+      + (item.amt ? '<span class="cp-ntf-pill">' + esc(item.amt) + '</span>' : '') + '</div>'
       + (item.sub ? '<div class="cp-bt-sub">' + esc(item.sub) + '</div>' : '')
-      + '</div>';
-    root.appendChild(el);
-    setTimeout(() => {
+      + '</div><button type="button" class="cp-ntf-x" aria-label="Dismiss">&times;</button><div class="cp-ntf-bar"></div>';
+    let removed = false;
+    const dismiss = () => {
+      if (removed) return;
+      removed = true;
       el.classList.add('out');
-      setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 350);
-    }, 4200);
+      setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 260);
+    };
+    el.addEventListener('click', dismiss);
+    root.appendChild(el);
+    setTimeout(dismiss, dur);
+  }
+  window.__cpNotify = showRichToast;
+
+  // Upgrade global vanilla showToast so every notification uses the sleek clamped broadcast stack
+  if (typeof showToast === 'function' && !showToast.__cpUpgraded) {
+    const _origShowToast = showToast;
+    showToast = function (msg, kind) {
+      if (typeof document === 'undefined' || !document.body) return _origShowToast.apply(this, arguments);
+      const isErr = kind === 'error' || kind === 'err';
+      const isOk = kind === 'ok' || kind === 'win' || kind === 'success';
+      showRichToast({
+        cls: isErr ? 'loss' : isOk ? 'win' : 'auto',
+        col: isErr ? '#fca5a5' : isOk ? '#7ee787' : '#7ee8fa',
+        icon: isErr ? '⚠️' : isOk ? '✅' : '⚡',
+        head: isErr ? 'ALERT' : isOk ? 'SUCCESS' : 'RL CAREER+',
+        sub: String(msg || ''),
+      });
+    };
+    showToast.__cpUpgraded = true;
   }
 
   function drainBetQueue() {
@@ -1431,11 +1622,16 @@
     if (typeof S === 'undefined' || !S || !S.career) {
       return '<div class="panel cp-box"><div class="cp-hd"><h3>RL Career+</h3><button class="cp-btn ghost" data-cp-act="close-tab">Close</button></div><p>Load a Manager Career save to configure Auto-Training, Notifications, Visuals and Career Mods.</p></div>';
     }
+    const isPC = typeof isPlayerMode === 'function' && isPlayerMode();
     const cfg = getCfg();
     const tr = S.training || {};
     const allEdit = allEditablePlayers();
     const players = squadPlayers();
-    if (!allEdit.some((p) => p.id === selectedPid)) selectedPid = allEdit[0] ? allEdit[0].id : null;
+    if (!allEdit.some((p) => p.id === selectedPid)) {
+      selectedPid = (isPC && S.career.userPlayerId != null && allEdit.some((p) => p.id === S.career.userPlayerId))
+        ? S.career.userPlayerId
+        : (allEdit[0] ? allEdit[0].id : null);
+    }
     const curP = allEdit.find((p) => p.id === selectedPid);
     const team = (S.career.teams || []).find((t) => t.id === S.career.userTeamId);
     const ratVal = curP ? (curP.ratingExact != null ? Number(curP.ratingExact.toFixed(2)) : curP.rating) : 70;
@@ -1444,13 +1640,21 @@
     const logo = clubLogo();
     const yCur = getYTheme();
     const pron = getPronouns();
-    const subTabs = [
-      ['all', 'All Controls'],
-      ['auto', 'Automation'],
-      ['notify', 'Notifications'],
-      ['visuals', 'Visuals & Theme'],
-      ['mod', 'Club & Squad'],
-    ];
+    const subTabs = isPC
+      ? [
+        ['all', 'All Controls'],
+        ['notify', 'Notifications'],
+        ['visuals', 'Visuals & Theme'],
+        ['mod', 'My Player & Titles'],
+      ]
+      : [
+        ['all', 'All Controls'],
+        ['auto', 'Automation'],
+        ['notify', 'Notifications'],
+        ['visuals', 'Visuals & Theme'],
+        ['mod', 'Club & Squad'],
+      ];
+    if (isPC && cpSubTab === 'auto') cpSubTab = 'all';
 
     const autoCard = `
       <div class="panel cp-box">
@@ -1511,20 +1715,24 @@
           ${prefToggleHtml('vis_bg', 'Rotating Stadium Wallpapers', 'Show blurred Rocket League stadium backdrops behind menus.', true)}
           ${prefToggleHtml('vis_glint', 'Tier Card Shimmer Animations', 'Animate silver, gold, and 90+ elite training slot borders & glints.', true)}
           ${prefToggleHtml('vis_inlineBar', 'Training Quick-Bar', 'Show the compact RL Career+ quick-toggle strip inside Training.', true)}
+          ${cfgToggleHtml('fixTitles', 'Fix Black / Missing In-Game Titles', 'Uses guaranteed-glowing RLCS & Gold TitleIds and fills elder pro title text so titles never render black or invisible in Rocket League.', cfg.fixTitles !== false)}
+          ${cfgToggleHtml('intercontinental', 'Intercontinental Transfers (EU ↔ NA ↔ MENA ↔ SAM)', 'Allows clubs from other regions to make offers for you (Player Career) and execute cross-region AI signings during transfer windows in both modes.', cfg.intercontinental !== false)}
         </div>
       </div>`;
 
-    const natPlayers = nationalPlayers();
+    const natPlayers = isPC ? [] : nationalPlayers();
     const natName = (S.intl && S.intl.national && S.intl.national.nation) || 'National Team';
-    const clubOptsHtml = players.map((p) => `<option value="${p.id}" ${p.id === selectedPid ? 'selected' : ''}>${esc(p.name)} (OVR ${p.rating} / POT ${p.potential})</option>`).join('');
+    const clubListForSel = isPC ? allEdit : players;
+    const clubOptsHtml = clubListForSel.map((p) => `<option value="${p.id}" ${p.id === selectedPid ? 'selected' : ''}>${esc(p.name)}${p.isUser ? ' ★ You' : ''} (OVR ${p.rating} / POT ${p.potential})</option>`).join('');
     const natOptsHtml = natPlayers.map((p) => `<option value="${p.id}" ${p.id === selectedPid ? 'selected' : ''}>${esc(p.name)} (OVR ${p.rating} / POT ${p.potential})</option>`).join('');
 
     const modCard = `
       <div class="panel cp-box mod">
         <div class="cp-hd">
-          <h3>Club &amp; Squad Editor</h3>
-          <span style="font-size:13px;color:#7ee787;font-weight:900">${fmtMoney((team && team.budget) || 0)}</span>
+          <h3>${isPC ? 'My Player &amp; In-Game Title' : 'Club &amp; Squad Editor'}</h3>
+          ${!isPC ? `<span style="font-size:13px;color:#7ee787;font-weight:900">${fmtMoney((team && team.budget) || 0)}</span>` : '<span style="font-size:11.5px;color:#38e2ff;font-weight:800">Player Career</span>'}
         </div>
+        ${!isPC ? `
         <div class="cp-sec-h">Club Budget (${esc(team ? team.name : 'Club')})</div>
         <div class="cp-row">
           <button class="cp-btn red" data-cp-act="sub-500k">-$500k</button>
@@ -1532,13 +1740,13 @@
           <button class="cp-btn cyan" data-cp-act="add-5m">+$5M</button>
           <input type="number" id="cp-budget-val" class="cp-in" value="${(team && team.budget) || 0}" style="width:125px">
           <button class="cp-btn amber" data-cp-act="set-budget">Set</button>
-        </div>
-        <div class="cp-sec-h" style="margin-top:12px">Squad Player Editor</div>
+        </div>` : ''}
+        <div class="cp-sec-h" style="margin-top:${isPC ? '2px' : '12px'}">${isPC ? 'Player Stats Editor' : 'Squad Player Editor'}</div>
         <div class="cp-row">
           <select id="cp-pid" class="cp-in" style="flex:1">
             ${natPlayers.length
-              ? `<optgroup label="Club Squad (${esc(team ? team.name : 'Club')})">${clubOptsHtml}</optgroup><optgroup label="National Team (${esc(natName)})">${natOptsHtml}</optgroup>`
-              : clubOptsHtml}
+        ? `<optgroup label="Club Squad (${esc(team ? team.name : 'Club')})">${clubOptsHtml}</optgroup><optgroup label="National Team (${esc(natName)})">${natOptsHtml}</optgroup>`
+        : clubOptsHtml}
           </select>
         </div>
         ${curP ? `
@@ -1562,11 +1770,16 @@
       </div>`;
 
     let cards = '';
-    if (cpSubTab === 'auto') cards = autoCard;
+    if (cpSubTab === 'auto' && !isPC) cards = autoCard;
     else if (cpSubTab === 'notify') cards = notifyCard;
     else if (cpSubTab === 'visuals') cards = visualsCard;
     else if (cpSubTab === 'mod') cards = modCard;
-    else cards = autoCard + notifyCard + visualsCard + modCard;
+    else {
+      // Balanced 2-column masonry stack so cards pack tightly with zero blank gaps!
+      const leftCol = isPC ? (notifyCard + modCard) : (autoCard + notifyCard);
+      const rightCol = isPC ? visualsCard : (visualsCard + modCard);
+      cards = `<div class="cp-col" data-cp-col="left">${leftCol}</div><div class="cp-col" data-cp-col="right">${rightCol}</div>`;
+    }
 
     return `
       <div class="cp-wrap">
@@ -1643,7 +1856,9 @@
     const origPlayerModal = playerModalHtml;
     playerModalHtml = function (p) {
       let h = origPlayerModal.apply(this, arguments);
-      if (!p || !p.isUser) return h;
+      const curSt = typeof S !== 'undefined' && S && S.career;
+      const isMe = !!(p && (p.isUser || (curSt && curSt.userPlayerId != null && p.id === curSt.userPlayerId)));
+      if (!isMe) return h;
       // When current season has 0 games played yet, show career totals in the stat chips instead of all zeros
       const ss = p.season || p.seasonStats || {};
       const cs = p.career || p.careerStats || {};
@@ -1675,18 +1890,17 @@
     topbarHtml = function () {
       let h = origTop.apply(this, arguments);
       h = h.replace('<div class="ident-wrap">', '<div class="ident-wrap" data-cp-open-me="1" title="Click to view your stats &amp; select your in-game title">');
-      if (typeof isPlayerMode === 'function' && isPlayerMode()) return h;
+      const isPC = typeof isPlayerMode === 'function' && isPlayerMode();
       const cfg = getCfg();
-      const dot = '<span class="cp-badge ' + (cfg.autoTrain ? '' : 'off') + '">' + (cfg.autoTrain ? 'ON' : 'OFF') + '</span>';
+      const dot = isPC ? '' : (' <span class="cp-badge ' + (cfg.autoTrain ? '' : 'off') + '">' + (cfg.autoTrain ? 'ON' : 'OFF') + '</span>');
       return h.replace(/<button[^>]*data-tab="setup"[^>]*>[\s\S]*?<\/button>/, (m) =>
-        m + '<button class="' + (tab === 'careerplus' ? 'active' : '') + '" data-action="tab" data-tab="careerplus" style="color:#38e2ff;text-shadow:0 1px 2px rgba(0,0,0,.95)">Career+ ' + dot + '</button>'
+        m + '<button class="' + (tab === 'careerplus' ? 'active' : '') + '" data-action="tab" data-tab="careerplus" style="color:#38e2ff;text-shadow:0 1px 2px rgba(0,0,0,.95)">Career+' + dot + '</button>'
       );
     };
 
     const origInner = tabInnerHtml;
     tabInnerHtml = function () {
       if (tab !== 'careerplus') return origInner.apply(this, arguments);
-      if (typeof isPlayerMode === 'function' && isPlayerMode()) { tab = 'home'; return origInner.apply(this, arguments); }
       return pageHtml();
     };
   }
@@ -1956,7 +2170,7 @@
         + '<span class="cp-adv-pill ' + (tr && tr.ready ? 'good' : 'cyan') + '">' + esc(trTxt) + '</span>'
         + (unread ? '<span class="cp-adv-pill warn">' + unread + ' Unread Mail</span>' : '')
         + (typeof fmtMoney === 'function' && typeof teamById === 'function' && teamById(c.userTeamId)
-            ? '<span class="cp-adv-pill">Budget: ' + fmtMoney(teamById(c.userTeamId).budget || 0) + '</span>' : '')
+          ? '<span class="cp-adv-pill">Budget: ' + fmtMoney(teamById(c.userTeamId).budget || 0) + '</span>' : '')
         + '</div></div>';
       const tail = '</div>\n  </div>';
       const idx = h.lastIndexOf(tail);
@@ -2156,7 +2370,7 @@
     if (pBtn) {
       e.stopImmediatePropagation();
       const val = pBtn.dataset.cpPron === 'she' ? 'she' : 'he';
-      try { localStorage.setItem('cp_pronouns', val); } catch {}
+      try { localStorage.setItem('cp_pronouns', val); } catch { }
       if (typeof render === 'function') render();
       showRichToast({
         cls: 'player', col: val === 'she' ? '#f0abfc' : '#7ee8fa', logo: clubLogo(),
@@ -2168,7 +2382,7 @@
     }
     const xd = e.target && e.target.closest && e.target.closest('[data-action="x-dark"]');
     if (xd) {
-      try { localStorage.setItem('cp_y_theme', 'none'); } catch {}
+      try { localStorage.setItem('cp_y_theme', 'none'); } catch { }
       applyYTheme();
       return;
     }
@@ -2176,7 +2390,7 @@
     if (yBtn) {
       e.stopImmediatePropagation();
       const id = yBtn.dataset.cpYtheme;
-      try { localStorage.setItem('cp_y_theme', id); } catch {}
+      try { localStorage.setItem('cp_y_theme', id); } catch { }
       applyYTheme();
       if (typeof render === 'function') render();
       const yt = Y_THEMES.find((x) => x.id === id);
@@ -2189,12 +2403,12 @@
       }
       return;
     }
-    const meBadge = e.target && e.target.closest && e.target.closest('[data-cp-open-me]');
+    const meBadge = e.target && e.target.closest && e.target.closest('[data-cp-open-me], .ident-wrap, .ident');
     if (meBadge) {
       e.stopImmediatePropagation();
       const c = typeof S !== 'undefined' && S && S.career;
       const me = c && ((c.userPlayerId != null && typeof playerById === 'function' && playerById(c.userPlayerId))
-        || (c.players || []).find((x) => x && x.isUser));
+        || (c.players || []).find((x) => x && (x.isUser || (c.userPlayerId != null && x.id === c.userPlayerId))));
       if (me && typeof showModal === 'function' && typeof playerModalHtml === 'function') {
         showModal(playerModalHtml(me));
       }
@@ -2213,7 +2427,7 @@
     const act = btn.dataset.cpAct || btn.dataset.cpInline;
     if (act === 'theme-cp' || act === 'theme-def') {
       const next = act === 'theme-cp' ? 'careerplus' : 'default';
-      try { localStorage.setItem('cp_ui_theme', next); } catch {}
+      try { localStorage.setItem('cp_ui_theme', next); } catch { }
       applyUiTheme();
       if (typeof render === 'function') render();
       showRichToast({
@@ -2234,7 +2448,7 @@
       for (const k of ['ntf_mail', 'ntf_chat', 'ntf_bet', 'ntf_auto', 'vis_intro', 'vis_bg', 'vis_glint', 'vis_inlineBar']) setPref(k, true);
       await sendCmd({ op: 'pref', playIntro: true });
       setPref('ntf_simOnly', false);
-      try { localStorage.setItem('cp_ui_theme', 'careerplus'); localStorage.setItem('cp_y_theme', 'none'); localStorage.setItem('cp_pronouns', 'he'); } catch {}
+      try { localStorage.setItem('cp_ui_theme', 'careerplus'); localStorage.setItem('cp_y_theme', 'none'); localStorage.setItem('cp_pronouns', 'he'); } catch { }
       applyUiTheme(); applyYTheme(); applyPrefs();
       ensureTrainingBar();
       await sendCmd({ op: 'cfg', autoTrain: true, autoFill: true, skipCapped: true }, () => ({
@@ -2356,9 +2570,9 @@
     tsq.dataset.cpFromTier = fromTier;
     tsq.dataset.cpTier = toTier;
     tsq.classList.remove('cp-tier-up');
-    try { void tsq.offsetWidth; } catch {}
+    try { void tsq.offsetWidth; } catch { }
     tsq.classList.add('cp-tier-up');
-    setTimeout(() => { try { tsq.classList.remove('cp-tier-up'); } catch {} }, 1550);
+    setTimeout(() => { try { tsq.classList.remove('cp-tier-up'); } catch { } }, 1550);
   }
   function syncTrainingTiers(allowAnim) {
     if (typeof document.querySelectorAll !== 'function') return;
@@ -2470,6 +2684,7 @@
   }
 
   function ensureTrainingBar() {
+    if (typeof isPlayerMode === 'function' && isPlayerMode()) return;
     syncTrainingTiers(true);
     if (typeof document.getElementsByClassName !== 'function') return;
     const tsq = document.getElementsByClassName('tsq-wrap')[0];
@@ -2571,11 +2786,25 @@
       + '<span class="cp-door-cta"><span>' + cta + '</span><span class="cp-arr">&rarr;</span></span>' + close
     );
   }
+  function appendPmCta(html, actAttr, cta) {
+    const re = new RegExp('(<button[^>]*' + actAttr + '[^>]*>[\\s\\S]*?<span class="pm-text">[\\s\\S]*?)(<\\/span>\\s*<\\/button>)');
+    return html.replace(re, (_, body, close) =>
+      body + '<span class="cp-pm-cta"><span>' + cta + '</span><span>&rarr;</span></span>' + close
+    );
+  }
   if (typeof preDoorHtml === 'function') {
     const origPreDoor = preDoorHtml;
     preDoorHtml = function () {
       let h = origPreDoor.apply(this, arguments);
       if (getTheme() !== 'careerplus') return h;
+      const isNewPm = h.includes('pm-tile');
+      if (isNewPm) {
+        h = appendPmCta(h, 'data-action="pre-new"', 'START CAREER');
+        h = appendPmCta(h, 'data-action="pre-load"', 'CONTINUE');
+        h = appendPmCta(h, 'data-action="pre-worlds"', 'OPEN EDITOR');
+        h = h.replace(/<div class="pre-foot[^"]*">/, (m) => m + '<button type="button" class="cp-foot-btn cyan" data-cp-act="replay-intro">&#9654; Watch Intro</button>');
+        return h;
+      }
       const animCls = homeAnimDone ? '' : ' cp-anim';
       homeAnimDone = true;
       const nSaves = typeof preSaves !== 'undefined' && Array.isArray(preSaves) ? preSaves.length : null;
@@ -2601,6 +2830,11 @@
     preModeHtml = function () {
       let h = origPreMode.apply(this, arguments);
       if (getTheme() !== 'careerplus') return h;
+      if (h.includes('pm-tile')) {
+        h = appendPmCta(h, 'data-mode="manager"', 'TAKE CHARGE');
+        h = appendPmCta(h, 'data-mode="player"', 'EARN YOUR SPOT');
+        return h;
+      }
       h = enhanceDoorBtn(h, 'data-mode="manager"', HOME_SVGS.manager, 'COACH &amp; GM', 'TAKE CHARGE');
       h = enhanceDoorBtn(h, 'data-mode="player"', HOME_SVGS.player, 'PRO PLAYER', 'EARN YOUR SPOT');
       return h;
@@ -2614,9 +2848,8 @@
       const cur = document.createElement('div');
       cur.id = 'cp-home-curtain';
       document.body.appendChild(cur);
-      setTimeout(() => { try { if (cur.parentNode) cur.parentNode.removeChild(cur); } catch {} }, 1050);
+      setTimeout(() => { try { if (cur.parentNode) cur.parentNode.removeChild(cur); } catch { } }, 420);
     }
-    if (typeof render === 'function') { try { render(); } catch {} }
   };
 
   if (typeof render === 'function') {
@@ -2644,8 +2877,8 @@
   ensureVersionTag();
   ensureTrainingBar();
   if (typeof S !== 'undefined' && S && S.career && !S.cpTitles && window.hub && typeof window.hub.getState === 'function') {
-    window.hub.getState().then((ns) => { if (ns && ns.cpTitles) { S = ns; if (typeof render === 'function') render(); } }).catch(() => {});
+    window.hub.getState().then((ns) => { if (ns && ns.cpTitles) { S = ns; if (typeof render === 'function') render(); } }).catch(() => { });
   }
 
-  try { if (typeof render === 'function') render(); } catch {}
+  try { if (typeof render === 'function') render(); } catch { }
 })();

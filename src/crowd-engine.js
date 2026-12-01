@@ -33,18 +33,17 @@ function crowdEventPath() {
 }
 
 function ensureCrowdSettings(state) {
-  if (!state || typeof state !== 'object') return { mode: 'lan', volume: 0.85, ultrasWalkout: true, saves: true };
+  const defaults = { mode: 'lan', volume: 0.45, goalVolume: 0.75, saveVolume: 0.70, ultrasVolume: 0.65, ultrasWalkout: true, saves: true };
+  if (!state || typeof state !== 'object') return defaults;
   if (!state.cpCrowd || typeof state.cpCrowd !== 'object') {
-    state.cpCrowd = {
-      mode: 'lan',       // 'lan' (Playoffs/Worlds/FIFAe/Cups only) | 'always' | 'off'
-      volume: 0.85,      // 0.0 .. 1.0
-      ultrasWalkout: true,
-      saves: true,
-    };
+    state.cpCrowd = { ...defaults };
   }
   if (!['lan', 'always', 'off'].includes(state.cpCrowd.mode)) state.cpCrowd.mode = 'lan';
-  if (typeof state.cpCrowd.volume !== 'number' || !Number.isFinite(state.cpCrowd.volume)) state.cpCrowd.volume = 0.85;
-  state.cpCrowd.volume = Math.max(0, Math.min(1, state.cpCrowd.volume));
+  const clamp01 = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? Math.max(0, Math.min(1, v)) : fb;
+  state.cpCrowd.volume = clamp01(state.cpCrowd.volume, defaults.volume);
+  state.cpCrowd.goalVolume = clamp01(state.cpCrowd.goalVolume, defaults.goalVolume);
+  state.cpCrowd.saveVolume = clamp01(state.cpCrowd.saveVolume, defaults.saveVolume);
+  state.cpCrowd.ultrasVolume = clamp01(state.cpCrowd.ultrasVolume, defaults.ultrasVolume);
   if (typeof state.cpCrowd.ultrasWalkout !== 'boolean') state.cpCrowd.ultrasWalkout = true;
   if (typeof state.cpCrowd.saves !== 'boolean') state.cpCrowd.saves = true;
   return state.cpCrowd;
@@ -73,11 +72,14 @@ function crowdEligibility(engine, state, fx) {
   const ev = fx.eventId != null
     ? (state.events || []).find((e) => e && e.id === fx.eventId) || null
     : null;
+  const duelEv = (fx.duelId != null && !fx.__cpSideMatch && state.duels && Array.isArray(state.duels.events))
+    ? state.duels.events.find((e) => e && e.id === fx.duelId) || null
+    : null;
   const cup = (state.intl && Array.isArray(state.intl.cups))
     ? state.intl.cups.find((c) => c && (c.id === fx.cupId || c.id === fx.eventId)) || null
     : null;
 
-  const evKind = String((ev && ev.kind) || fx.kind || '').toLowerCase();
+  const evKind = String((ev && ev.kind) || (duelEv && duelEv.kind) || fx.kind || '').toLowerCase();
   const stage = String(fx.stage || '').toLowerCase();
   const isGroup = stage === 'group' || stage === 'groups' || stage === 'swiss' || stage === 'qualifier';
   const isGrandFinal = stage === 'gf' || stage === 'final' || stage === 'grandfinal';
@@ -86,14 +88,43 @@ function crowdEligibility(engine, state, fx) {
   if (cfg.mode === 'always') {
     return {
       active: true,
-      hype: isGrandFinal ? 4 : evKind === 'worlds' || isCupOrIntl ? 3 : 2,
+      hype: isGrandFinal ? 4 : evKind === 'worlds' || (duelEv && duelEv.kind === 'finals') || isCupOrIntl ? 3 : 2,
       tier: 'always',
-      label: ((ev && ev.name) || (cup && cup.name) || 'Match') + ' (Always On)',
+      label: ((duelEv && duelEv.name) || (ev && ev.name) || (cup && cup.name) || 'Match') + ' (Always On)',
     };
   }
 
-  // 1. Opens & Regional Qualifiers / LCQs -> Online, NO LAN crowd!
-  if (!isCupOrIntl && (evKind === 'open' || evKind === 'regional' || evKind === 'lcq' || evKind === 'qualifier')) {
+  // 0. RLCS 1v1 & 2v2 Duels: World Championship Finals (kind === 'finals') are FULL LAN ARENA; 1v1/2v2 Opens are online!
+  if (duelEv) {
+    const dName = duelEv.name || (duelEv.mode === 2 ? 'RLCS 2v2' : 'RLCS 1v1');
+    const isDuelWorlds = duelEv.kind === 'finals' || /world/i.test(dName);
+    if (isDuelWorlds) {
+      return {
+        active: true,
+        hype: isGrandFinal ? 4 : 3,
+        tier: 'worlds',
+        label: `${dName}${isGrandFinal ? ' Grand Final' : ''} (LAN Arena)`,
+      };
+    }
+    return {
+      active: false,
+      hype: 0,
+      tier: 'open',
+      label: `${dName} — Online Qualifier (No Crowd)`,
+    };
+  }
+
+  // 1. Opens & Regional Qualifiers / LCQs -> Online, NO LAN crowd (except 1v1/2v2 Finals held at Worlds!)
+  const isWorldsFinalDuel = (evKind.includes('1v1') || evKind.includes('2v2') || evKind.includes('duel')) && !isGroup && (isGrandFinal || stage.includes('world') || stage.includes('final'));
+  if (isWorldsFinalDuel) {
+    return {
+      active: true,
+      hype: 4,
+      tier: 'worlds',
+      label: `${(ev && ev.name) || 'RLCS Worlds Finals'} (LAN Arena)`,
+    };
+  }
+  if (!isCupOrIntl && (evKind === 'open' || evKind === 'regional' || evKind === 'lcq' || evKind === 'qualifier' || evKind.includes('1v1') || evKind.includes('2v2') || evKind.includes('duel'))) {
     return {
       active: false,
       hype: 0,
@@ -155,21 +186,34 @@ function activeFixtureOf(engine, state) {
     if (fx) return fx;
   }
   if (Array.isArray(state.fixtures)) {
-    const next = state.fixtures.find((f) => f && !f.played && (f.homeId === state.userTeamId || f.awayId === state.userTeamId));
+    const next = state.fixtures.find((f) => {
+      if (!f || f.played) return false;
+      const side = typeof engine.userSideId === 'function' ? engine.userSideId(state, f) : state.userTeamId;
+      return f.homeId === side || f.awayId === side || f.homeId === state.userTeamId || f.awayId === state.userTeamId;
+    });
     if (next) return next;
   }
   return null;
 }
 
+let _cachedAudioAssets = null;
+let _cachedAudioTs = 0;
+let _cachedDllInstalled = null;
+let _cachedDllTs = 0;
+
 function audioAssets() {
+  const now = Date.now();
+  if (_cachedAudioAssets && now - _cachedAudioTs < 30000) return _cachedAudioAssets;
   const goalPath = resolveAudioFile('crowd_pop_goal.mp3');
   const savePath = resolveAudioFile('crowd_pop_save.mp3');
   const ver = (p) => { try { return '?v=' + Math.floor(fs.statSync(p).mtimeMs); } catch { return ''; } };
-  return {
+  _cachedAudioAssets = {
     goalUrl: goalPath ? pathToFileURL(goalPath).href + ver(goalPath) : '',
     saveUrl: savePath ? pathToFileURL(savePath).href + ver(savePath) : '',
     hasFiles: !!goalPath,
   };
+  _cachedAudioTs = now;
+  return _cachedAudioAssets;
 }
 
 function installBakkesCrowdPlugin(log) {
@@ -267,6 +311,9 @@ function startCrowdWatcher(getState, engine, emitToRenderer, log) {
         tier: elig.tier,
         label: elig.label,
         volume: cfg.volume,
+        goalVolume: cfg.goalVolume,
+        saveVolume: cfg.saveVolume,
+        ultrasVolume: cfg.ultrasVolume,
         ultrasWalkout: cfg.ultrasWalkout,
       };
       if (log) log(`crowd pop trigger -> ${ev.type} (hype=${elig.hype}, ot=${!!ev.overtime}, clock=${ev.clock})`);
@@ -280,6 +327,7 @@ function startCrowdWatcher(getState, engine, emitToRenderer, log) {
     watcher = fs.watch(path.dirname(evFile), (_evt, fname) => {
       if (!fname || String(fname).toLowerCase() === 'crowd_event.json') checkFile();
     });
+    if (watcher && typeof watcher.unref === 'function') watcher.unref();
   } catch { }
   const timer = setInterval(checkFile, 160);
   if (timer.unref) timer.unref();
@@ -298,6 +346,18 @@ function handleCrowdCommand(engine, state, cmd) {
     cfg.volume = Math.max(0, Math.min(1, Number(cmd.volume) || 0));
     return { ok: true, cpCrowd: buildCrowdSnapshot(engine, state) };
   }
+  if (cmd.op === 'set-goal-vol') {
+    cfg.goalVolume = Math.max(0, Math.min(1, Number(cmd.volume) || 0));
+    return { ok: true, cpCrowd: buildCrowdSnapshot(engine, state) };
+  }
+  if (cmd.op === 'set-save-vol') {
+    cfg.saveVolume = Math.max(0, Math.min(1, Number(cmd.volume) || 0));
+    return { ok: true, cpCrowd: buildCrowdSnapshot(engine, state) };
+  }
+  if (cmd.op === 'set-ultras-vol') {
+    cfg.ultrasVolume = Math.max(0, Math.min(1, Number(cmd.volume) || 0));
+    return { ok: true, cpCrowd: buildCrowdSnapshot(engine, state) };
+  }
   if (cmd.op === 'set-ultras') {
     cfg.ultrasWalkout = !!cmd.enabled;
     return { ok: true, cpCrowd: buildCrowdSnapshot(engine, state) };
@@ -314,15 +374,22 @@ function buildCrowdSnapshot(engine, state) {
   const fx = activeFixtureOf(engine, state);
   const elig = crowdEligibility(engine, state, fx);
   const assets = audioAssets();
-  const base = bmBaseDir();
-  const dllInstalled = !!(base && fs.existsSync(path.join(base, 'plugins', 'rlcareer_crowd.dll')));
+  const now = Date.now();
+  if (_cachedDllInstalled == null || now - _cachedDllTs > 30000) {
+    const base = bmBaseDir();
+    _cachedDllInstalled = !!(base && fs.existsSync(path.join(base, 'plugins', 'rlcareer_crowd.dll')));
+    _cachedDllTs = now;
+  }
   return {
     mode: cfg.mode,
     volume: cfg.volume,
+    goalVolume: cfg.goalVolume,
+    saveVolume: cfg.saveVolume,
+    ultrasVolume: cfg.ultrasVolume,
     ultrasWalkout: cfg.ultrasWalkout,
     saves: cfg.saves,
     nextMatch: elig,
-    dllInstalled,
+    dllInstalled: _cachedDllInstalled,
     ...assets,
   };
 }

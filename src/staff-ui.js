@@ -532,9 +532,9 @@
     const origTop = topbarHtml;
     topbarHtml = function () {
       let h = origTop.apply(this, arguments);
-      if (typeof isPlayerMode === 'function' && isPlayerMode()) return h;
       // Clean Career+ button (remove old Auto-Train ON/OFF pill)
       h = h.replace(/(<button[^>]*data-tab="careerplus"[^>]*>)\s*Career\+\s*<span class="cp-badge[^"]*">[^<]*<\/span>(\s*<\/button>)/, '$1Career+$2');
+      if (typeof isPlayerMode === 'function' && isPlayerMode()) return h;
       const sp = getStaffSnap();
       const cnt = sp && Array.isArray(sp.roster) ? sp.roster.length : 0;
       const badge = '<span class="sr-nav-badge">' + cnt + '</span>';
@@ -715,9 +715,10 @@
     };
   }
 
-  // Replace old Career+ Training Quick-Bar (.cp-bar inside .tsq-wrap) with a clean Assistant Coach shortcut bar!
+  // Replace old Career+ Training Quick-Bar (.cp-bar inside .tsq-wrap) with a clean Assistant Coach shortcut bar (Manager Career only!)
   function syncTrainingAsstBar() {
     if (typeof document.querySelector !== 'function') return;
+    if (typeof isPlayerMode === 'function' && isPlayerMode()) return;
     const tsq = document.querySelector('.tsq-wrap');
     if (!tsq) return;
     const sp = getStaffSnap();

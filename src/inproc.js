@@ -6,11 +6,14 @@ const { pathToFileURL } = require('url');
 const staff = require('./staff-engine');
 const yOverhaul = require('./y-engine');
 const crowd = require('./crowd-engine');
+const playerPlus = require('./player-engine');
 
 const DEFAULT_CFG = {
   autoTrain: true,
   autoFill: true,
   skipCapped: true,
+  fixTitles: true,
+  intercontinental: true,
 };
 
 function clamp(v, lo, hi) {
@@ -239,9 +242,14 @@ function applyModCommand(engine, state, cmd) {
     if (typeof cmd.autoTrain === 'boolean') cfg.autoTrain = cmd.autoTrain;
     if (typeof cmd.autoFill === 'boolean') cfg.autoFill = cmd.autoFill;
     if (typeof cmd.skipCapped === 'boolean') cfg.skipCapped = cmd.skipCapped;
+    if (typeof cmd.fixTitles === 'boolean') cfg.fixTitles = cmd.fixTitles;
+    if (typeof cmd.intercontinental === 'boolean') cfg.intercontinental = cmd.intercontinental;
     return { ok: true };
   }
   if (cmd.op === 'budget') {
+    if (typeof engine.isPlayerCareer === 'function' && engine.isPlayerCareer(state)) {
+      return { ok: false, error: 'Club budget editing is Manager Career only.' };
+    }
     const team = engine.teamById(state, state.userTeamId);
     if (!team) return { ok: false, error: 'No club.' };
     if (cmd.mode === 'add') team.budget = Math.max(0, Math.round((team.budget || 0) + Number(cmd.amount || 0)));
@@ -322,6 +330,7 @@ function applyModCommand(engine, state, cmd) {
     const key = String(cmd.key || '').trim();
     if (!key) {
       delete cfg.selectedTitle;
+      if (state.locker && typeof state.locker === 'object') delete state.locker.title;
       return { ok: true };
     }
     const me = state.userPlayerId != null ? engine.playerById(state, state.userPlayerId) : null;
@@ -331,6 +340,7 @@ function applyModCommand(engine, state, cmd) {
       return { ok: false, error: 'Title has not been earned in this career.' };
     }
     cfg.selectedTitle = key;
+    if (state.locker && typeof state.locker === 'object') state.locker.title = key;
     return { ok: true };
   }
   return { ok: false, error: 'Unknown RL Career+ command.' };
@@ -412,8 +422,9 @@ function buildEarnedTitles(state, player, titlesMod) {
 
   const tierRank = (titlesMod && titlesMod.TIER) || {
     worlds_champion: 14, major_champion: 13, season_champion: 13, solo_champion: 12,
-    worlds_finalist: 11, worlds_elite: 10, major_finalist: 9, worlds_contender: 8,
-    major_elite: 7, major_contender: 6, regional_champion: 4, regional_finalist: 3,
+    worlds_finalist: 11, worlds_elite: 10, major_finalist: 9, season_finalist: 9,
+    worlds_contender: 8, major_elite: 7, season_elite: 7, major_contender: 6,
+    wildcard_contender: 5, regional_champion: 4, regional_finalist: 3,
     contender: 2, challenger: 1,
   };
   if (titlesMod && typeof titlesMod.choices === 'function') {
@@ -458,9 +469,76 @@ function resolveUserTitle(state, player, titlesMod) {
 }
 
 let liveState = null;
+let cachedRealTitleTexts = null;
+
+function loadRealTitleTexts(extraDirs) {
+  if (cachedRealTitleTexts) return cachedRealTitleTexts;
+  const map = {};
+  const dirs = Array.isArray(extraDirs) ? extraDirs : [];
+  for (const k of Object.keys(Module._cache)) {
+    if (/engine[\\/](?:league|titles)\.js$/.test(k)) {
+      dirs.push(path.join(path.dirname(k), '..', 'data'));
+    }
+  }
+  for (const d of dirs) {
+    try {
+      const p = path.join(d, 'real-titles.json');
+      if (!fs.existsSync(p)) continue;
+      const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (j && j.titles && typeof j.titles === 'object') {
+        for (const [id, def] of Object.entries(j.titles)) {
+          if (def && def.text) map[id] = String(def.text);
+        }
+        break;
+      }
+    } catch { }
+  }
+  cachedRealTitleTexts = map;
+  return map;
+}
+
+// Guaranteed-glowing RL TitleIds shipped in every modern Rocket League client (fixes black 2025/2026 titles & missing elder titles!)
+function safeGlowingTitleId(titleId, text) {
+  const id = String(titleId || '');
+  const lowId = id.toLowerCase();
+  const lowTxt = String(text || '').toLowerCase();
+  if (lowId.includes('eslmonthly') || lowTxt.includes('world cup') || lowTxt.includes('fifae')) {
+    return 'ESLMonthlyChampion';
+  }
+  // Champion / World Champion / Major Champion / 1v1 / 2v2 Champion -> guaranteed RLCS Blue Champion glow
+  if (lowId.includes('world_champion') || lowId.includes('major_1_champion') || lowId.includes('major_2_champion')
+    || lowId.includes('major_champion') || lowId.includes('x_champion') || lowTxt.includes('world champion')
+    || lowTxt.includes('major champion')) {
+    return 'RLCS_2024_World_Champion';
+  }
+  // Regional / Contender / Challenger / Elite / Finalist -> guaranteed RLCS Blue Contender glow
+  if (lowId.startsWith('rlcs_') || lowTxt.includes('rlcs')) {
+    return 'RLCS_2024_Contender';
+  }
+  return id;
+}
+
+function sanitizeMatchTitleLines(lines, state, extraDirs) {
+  if (!Array.isArray(lines)) return [];
+  const cfg = state ? (state.careerPlus || state.jnyMod || DEFAULT_CFG) : DEFAULT_CFG;
+  const useSafeGlow = cfg.fixTitles !== false;
+  const textMap = loadRealTitleTexts(extraDirs);
+  return lines.map((line) => {
+    if (typeof line !== 'string' || !line.includes('\t')) return line;
+    const parts = line.split('\t');
+    const key = parts[0];
+    const origId = parts[1] || '';
+    let text = parts[2] || '';
+    // Always fill display text for real/elder titles so missing client FNames never leave a blank title
+    if (!text && textMap[origId]) text = textMap[origId];
+    if (!text && origId) text = origId.replace(/_/g, ' ');
+    const finalId = useSafeGlow ? safeGlowingTitleId(origId, text) : origId;
+    return key + '\t' + finalId + '\t' + text;
+  });
+}
 
 function rememberState(st) {
-  if (st && typeof st === 'object' && Array.isArray(st.players) && st.userTeamId != null && st.locker !== null) {
+  if (st && typeof st === 'object' && Array.isArray(st.players) && (st.userTeamId != null || st.userPlayerId != null) && st.locker !== null) {
     liveState = st;
   }
 }
@@ -540,20 +618,31 @@ function wrapEngine(engine) {
     engine.matchTitleLines = function cpMatchTitleLines(state, ids) {
       const realSt = (liveState && state && liveState.userPlayerId === state.userPlayerId) ? liveState : state;
       const merged = realSt && realSt.locker ? { ...state, locker: realSt.locker } : state;
-      const lines = origMatchTitleLines.call(this, merged, ids) || [];
+      let allIds = Array.isArray(ids) ? ids.slice() : [];
+      const lm = (realSt && realSt.cpPlayer && realSt.cpPlayer.liveMatch) || (state && state.cpPlayer && state.cpPlayer.liveMatch);
+      if (lm) {
+        const seen = new Set(allIds);
+        for (const pid of [].concat(lm.blueIds || [], lm.orangeIds || [])) {
+          if (pid != null && !seen.has(pid)) {
+            seen.add(pid);
+            allIds.push(pid);
+          }
+        }
+      }
+      const lines = origMatchTitleLines.call(this, merged, allIds) || [];
       const uid = realSt && realSt.userPlayerId;
       const me = uid != null && typeof origPlayerById === 'function' ? origPlayerById.call(engine, realSt, uid) : null;
       if (me) {
         const titlesMod = findCachedModule(/engine[\\/]titles\.js$/);
         const picked = resolveUserTitle(realSt, me, titlesMod);
         if (picked && picked.id) {
-          const line = '@you\t' + picked.id + '\t' + (picked.text || '');
+          const line = '@you\t' + picked.id + '\t' + (picked.text || picked.display || '');
           const idx = lines.findIndex((l) => typeof l === 'string' && l.startsWith('@you\t'));
           if (idx !== -1) lines[idx] = line;
           else lines.push(line);
         }
       }
-      return lines;
+      return sanitizeMatchTitleLines(lines, realSt);
     };
   }
 
@@ -613,42 +702,49 @@ function syncCareerNamePlugin(name, log) {
 
 function patchSnapshot(engine, res, log) {
   if (!res || typeof res !== 'object' || !res.career) return res;
-  const st = (liveState && liveState.userTeamId === res.career.userTeamId && liveState.userPlayerId === res.career.userPlayerId)
+  const st = (liveState && liveState.userPlayerId === res.career.userPlayerId && liveState.mode === res.career.mode)
     ? liveState
     : res.career;
   if (!st || !Array.isArray(st.players)) return res;
+  const isPC = typeof engine.isPlayerCareer === 'function' && engine.isPlayerCareer(st);
   try {
-    staff.ensureStaffState(engine, st);
-    const staffSnap = staff.buildStaffSnapshot(engine, st);
-    res.cpStaff = staffSnap;
-    if (res.scouting && typeof res.scouting === 'object') {
-      const hiredScouts = staff.getStaffByRole(st, 'scout');
-      res.scouting.slots = hiredScouts.length;
-      if (Array.isArray(res.scouting.staff)) {
-        const byId = new Map(hiredScouts.map((s) => [s.id, s]));
-        res.scouting.staff = res.scouting.staff.map((row) => {
-          const hit = byId.get(row.id);
-          return hit ? { ...row, tier: hit.tier, tierLabel: staff.TIER_META[hit.tier]?.label || 'Mid' } : row;
+    if (!isPC) {
+      staff.ensureStaffState(engine, st);
+      const staffSnap = staff.buildStaffSnapshot(engine, st);
+      res.cpStaff = staffSnap;
+      if (res.scouting && typeof res.scouting === 'object') {
+        const hiredScouts = staff.getStaffByRole(st, 'scout');
+        res.scouting.slots = hiredScouts.length;
+        if (Array.isArray(res.scouting.staff)) {
+          const byId = new Map(hiredScouts.map((s) => [s.id, s]));
+          res.scouting.staff = res.scouting.staff.map((row) => {
+            const hit = byId.get(row.id);
+            return hit ? { ...row, tier: hit.tier, tierLabel: staff.TIER_META[hit.tier]?.label || 'Mid' } : row;
+          });
+        }
+      }
+      if (res.econ && Array.isArray(res.econ.billRows)) {
+        const byId = new Map((st.staff || []).map((s) => [s.id, s]));
+        res.econ.billRows = res.econ.billRows.map((row) => {
+          if (!row || row.kind !== 'staff') return row;
+          const member = byId.get(row.id);
+          if (!member) return row;
+          const def = staff.ROLE_DEFS[member.role] || staff.ROLE_DEFS.scout;
+          const tLabel = (staff.TIER_META[member.tier] && staff.TIER_META[member.tier].label) || 'Mid';
+          const irlTag = member.irl ? ' · IRL' : '';
+          return { ...row, sub: `${def.name} · ${tLabel}${irlTag}` };
         });
       }
-    }
-    if (res.econ && Array.isArray(res.econ.billRows)) {
-      const byId = new Map((st.staff || []).map((s) => [s.id, s]));
-      res.econ.billRows = res.econ.billRows.map((row) => {
-        if (!row || row.kind !== 'staff') return row;
-        const member = byId.get(row.id);
-        if (!member) return row;
-        const def = staff.ROLE_DEFS[member.role] || staff.ROLE_DEFS.scout;
-        const tLabel = (staff.TIER_META[member.tier] && staff.TIER_META[member.tier].label) || 'Mid';
-        const irlTag = member.irl ? ' · IRL' : '';
-        return { ...row, sub: `${def.name} · ${tLabel}${irlTag}` };
-      });
-    }
-    if (res.training && typeof res.training === 'object') {
-      res.training.cooldownDays = staffSnap.trainCooldownDays;
+      if (res.training && typeof res.training === 'object') {
+        res.training.cooldownDays = staffSnap.trainCooldownDays;
+      }
+    } else {
+      res.cpStaff = null;
     }
     res.cpY = yOverhaul.buildYSnapshot(engine, st, engine.__yClipLib);
     res.cpCrowd = crowd.buildCrowdSnapshot(engine, st);
+    res.cpPlayer = isPC ? playerPlus.buildPlayerPlusSnapshot(engine, st) : null;
+    if (isPC) playerPlus.injectSideMatchesIntoSnapshot(st, res);
   } catch (e) {
     if (log) log('patchSnapshot err: ' + e.message);
   }
@@ -667,8 +763,8 @@ function installTitleHook(engine, log) {
   let titleCacheVal = null;
   const patchSnap = (res) => {
     if (!res || typeof res !== 'object' || !res.career) return res;
-    if (!liveState && Array.isArray(res.career.players) && res.career.userTeamId != null) liveState = res.career;
-    const st = (liveState && liveState.userPlayerId === res.career.userPlayerId) ? liveState : res.career;
+    if (!liveState && Array.isArray(res.career.players) && (res.career.userTeamId != null || res.career.userPlayerId != null)) liveState = res.career;
+    const st = (liveState && liveState.userPlayerId === res.career.userPlayerId && liveState.mode === res.career.mode) ? liveState : res.career;
     if (!st || !Array.isArray(st.players)) return res;
     try {
       const me = st.userPlayerId != null && typeof engine.playerById === 'function'
@@ -709,6 +805,24 @@ function installTitleHook(engine, log) {
       if (ch === 'close-career') {
         liveState = null;
         syncCareerNamePlugin('', log);
+      }
+      // In Player Career mode, vanilla main.js blocks ipc 'place-bet' with managerOnly() BEFORE calling engine.placeBet().
+      // Bypass ONLY that first managerOnly check for our cp:/yo:/cr:/pc: mod commands so Title Chooser, Y Overhaul, Crowd Pops, Pro Life & Player Editor work in Player Career!
+      if (ch === 'place-bet' && args[0] && typeof args[0].kind === 'string' && /^(?:cp|yo|cr|pc):/.test(args[0].kind)) {
+        const origIsPC = engine.isPlayerCareer;
+        if (typeof origIsPC === 'function') {
+          let bypassed = false;
+          engine.isPlayerCareer = function cpBypassPlayerBetGate(s) {
+            if (!bypassed) { bypassed = true; return false; }
+            return origIsPC.call(this, s);
+          };
+          try {
+            const out = await fn.call(this, ev, ...args);
+            return patchSnap(out);
+          } finally {
+            engine.isPlayerCareer = origIsPC;
+          }
+        }
       }
       const out = await fn.call(this, ev, ...args);
       return patchSnap(out);
@@ -785,6 +899,75 @@ setTimeout(finish,78000);
 v.volume=0.50;v.play().catch(()=>{v.muted=true;v.play().catch(finish);});
 </script></body></html>`;
 
+let _itPackCache = null;
+function loadItalianPack() {
+  if (_itPackCache) return _itPackCache;
+  try {
+    const p = path.join(__dirname, 'lang-it.json');
+    if (fs.existsSync(p)) {
+      _itPackCache = JSON.parse(fs.readFileSync(p, 'utf8'));
+      return _itPackCache;
+    }
+  } catch { }
+  return null;
+}
+
+function registerItalianOnI18n(i18nMod, log) {
+  const pack = loadItalianPack();
+  if (!pack) return false;
+  globalThis.I18N_PACKS = { ...(globalThis.I18N_PACKS || {}), it: pack };
+  if (!i18nMod || i18nMod.__cpItRegistered) return true;
+  i18nMod.__cpItRegistered = true;
+  if (Array.isArray(i18nMod.LANGS) && !i18nMod.LANGS.some((l) => l && l.code === 'it')) {
+    const devIdx = i18nMod.LANGS.findIndex((l) => l && l.dev);
+    const entry = { code: 'it', name: 'Italiano', locale: 'it-IT' };
+    if (devIdx >= 0) i18nMod.LANGS.splice(devIdx, 0, entry);
+    else i18nMod.LANGS.push(entry);
+  }
+  if (typeof i18nMod.ordinal === 'function') {
+    const origOrd = i18nMod.ordinal;
+    i18nMod.ordinal = function cpItOrdinal(n) {
+      if (typeof n === 'number' && typeof i18nMod.getLanguage === 'function' && i18nMod.getLanguage() === 'it') {
+        return n + '°';
+      }
+      return origOrd.apply(this, arguments);
+    };
+  }
+  // Restore saved 'it' preference if language.json was read before our hook attached
+  try {
+    const { app } = require('electron');
+    if (app && typeof app.getPath === 'function') {
+      const lf = path.join(app.getPath('userData'), 'language.json');
+      if (fs.existsSync(lf)) {
+        const j = JSON.parse(fs.readFileSync(lf, 'utf8'));
+        if (j && j.language === 'it' && typeof i18nMod.setLanguage === 'function') {
+          i18nMod.setLanguage('it');
+        }
+      }
+    }
+  } catch { }
+  if (log) log('registered Italiano (it-IT) language pack (' + Object.keys(pack).length + ' entries)');
+  return true;
+}
+
+function buildItalianRendererBootstrap() {
+  const pack = loadItalianPack();
+  if (!pack) return '';
+  return `(function(){try{`
+    + `var p=${JSON.stringify(pack)};`
+    + `window.I18N_PACKS=Object.assign(window.I18N_PACKS||{},{it:p});`
+    + `if(window.I18N&&Array.isArray(window.I18N.LANGS)&&!window.I18N.LANGS.some(function(l){return l&&l.code==='it';})){`
+    + `var di=window.I18N.LANGS.findIndex(function(l){return l&&l.dev;});`
+    + `var ent={code:'it',name:'Italiano',locale:'it-IT'};`
+    + `if(di>=0)window.I18N.LANGS.splice(di,0,ent);else window.I18N.LANGS.push(ent);`
+    + `if(typeof window.I18N.ordinal==='function'&&!window.I18N.__cpItOrd){var oo=window.I18N.ordinal;window.I18N.ordinal=function(n){if(typeof n==='number'&&window.I18N.getLanguage&&window.I18N.getLanguage()==='it')return n+'°';return oo.apply(this,arguments);};window.I18N.__cpItOrd=true;}`
+    + `}`
+    + `try{if(typeof LANG_FLAG_FILE==='object'&&LANG_FLAG_FILE)LANG_FLAG_FILE.it='Italy.svg';}catch(e){}`
+    + `try{if(typeof langFlagHtml==='function'&&!langFlagHtml.__cpIt){var olf=langFlagHtml;langFlagHtml=function(c){if(c==='it')return '<img class="lang-flag" src="flags/Italy.svg" alt="">';return olf.apply(this,arguments);};langFlagHtml.__cpIt=true;}}catch(e){}`
+    + `try{if(typeof S!=='undefined'&&S){if(Array.isArray(S.languages)&&!S.languages.some(function(l){return l&&l.code==='it';}))S.languages.push({code:'it',name:'Italiano'});if(S.lang==='it'&&window.I18N){window.I18N.setLanguage('it');if(document.documentElement)document.documentElement.lang='it';}}}catch(e){}`
+    + `}catch(e){}})();\n`;
+}
+
 function installUiHook(log) {
   const { app, BrowserWindow, screen } = require('electron');
   const fileUrl = (name) => {
@@ -811,11 +994,14 @@ function installUiHook(log) {
     const p = path.join(__dirname, fname);
     return fs.existsSync(p) ? '\n' + fs.readFileSync(p, 'utf8') : '';
   };
-  const uiSrc = bgsScript
+  const uiSrc = buildItalianRendererBootstrap()
+    + bgsScript
     + fs.readFileSync(path.join(__dirname, 'ui.js'), 'utf8')
     + readOpt('staff-ui.js')
     + readOpt('y-ui.js')
-    + readOpt('crowd-ui.js');
+    + readOpt('crowd-ui.js')
+    + readOpt('player-ui.js')
+    + readOpt('addon-it.js');
   const injectedUrls = new WeakMap();
   const inject = (wc) => {
     try {
@@ -823,7 +1009,7 @@ function installUiHook(log) {
       if (!/renderer[\\/]index\.html/.test(url)) return;
       if (injectedUrls.get(wc) === url) return;
       injectedUrls.set(wc, url);
-      wc.executeJavaScript(uiSrc + '; (window.__careerPlusUI ? "ui-ok" : "ui-false") + "+" + (window.__staffReworkUI ? "sr-ok" : "sr-no") + "+" + (window.__yOverhaulUI ? "yo-ok" : "yo-no") + "+" + (window.__crowdPopUI ? "cr-ok" : "cr-no");')
+      wc.executeJavaScript(uiSrc + '; (window.__careerPlusUI ? "ui-ok" : "ui-false") + "+" + (window.__staffReworkUI ? "sr-ok" : "sr-no") + "+" + (window.__yOverhaulUI ? "yo-ok" : "yo-no") + "+" + (window.__crowdPopUI ? "cr-ok" : "cr-no") + "+" + (window.__cpPlayerLifeUI ? "pl-ok" : "pl-no");')
         .then((r) => log('ui inject ' + url + ' -> ' + r))
         .catch((e) => { injectedUrls.delete(wc); log('ui inject failed: ' + e.message); });
     } catch (e) {
@@ -901,19 +1087,11 @@ function installUiHook(log) {
           if (wantShow || !mainWin.isVisible()) {
             if (origShow) origShow(); else mainWin.show();
           }
+          if (origFocus) origFocus(); else mainWin.focus();
         }
-        const steps = [0.82, 0.55, 0.28, 0.08];
-        let idx = 0;
-        const fadeStep = () => {
-          if (introDone || introWin.isDestroyed()) return;
-          if (idx < steps.length) {
-            try { introWin.setOpacity(steps[idx++]); } catch { }
-            setTimeout(fadeStep, 48);
-          } else {
-            destroyIntro();
-          }
-        };
-        setTimeout(fadeStep, 70);
+        // Crisp single-step fade so Windows DWM doesn't stall on multi-step kiosk opacity
+        try { if (!introWin.isDestroyed()) introWin.setOpacity(0.15); } catch { }
+        setTimeout(destroyIntro, 95);
       };
       const guard = setTimeout(destroyIntro, 79000);
       introWin.on('page-title-updated', (e, title) => {
@@ -945,6 +1123,16 @@ function installUiHook(log) {
             }, 80);
           }
           log('intro opened fs=' + introWin.isFullScreen() + ' kiosk=' + introWin.isKiosk());
+          // Pre-warm mainWin silently underneath the fullscreen intro so Electron paints its first frame BEFORE the intro finishes (eliminates the purple delay screen!)
+          setTimeout(() => {
+            if (!introDone && !mainWin.isDestroyed() && !mainWin.isVisible()) {
+              try {
+                if (typeof mainWin.showInactive === 'function') mainWin.showInactive();
+                else if (origShow) origShow();
+                if (!introWin.isDestroyed()) { introWin.moveTop(); introWin.focus(); }
+              } catch { }
+            }
+          }, 450);
           setTimeout(() => {
             if (!introDone && !introWin.isDestroyed()) {
               introWin.webContents.executeJavaScript('(() => { const v = document.getElementById("v"); return v ? { vw: v.videoWidth, vh: v.videoHeight, t: Number(v.currentTime.toFixed(2)), paused: v.paused, rs: v.readyState } : null; })()')
@@ -988,13 +1176,23 @@ function sanitizeEpicCmd(args) {
   return clean.replace(/\s{2,}/g, ' ').trim();
 }
 
+function ensureNoEacWhenSafe(args) {
+  const s = String(args || '').trim();
+  // -rlbot already runs in Psyonix's official offline bot mode; adding -noeac alongside -rlbot
+  // triggers Rocket League's blocking "Easy Anti-Cheat is not enabled [YES/NO]" modal behind the
+  // loading curtain and prevents RLBot from connecting on port 23233!
+  if (/(?:^|\s)-rlbot(?:\s|$)/i.test(s)) return s;
+  if (/(?:^|\s)-noeac(?:\s|$)/i.test(s)) return s;
+  return ('-noeac ' + s).trim();
+}
+
 function wrapGameLaunch(gl, log) {
   if (!gl || gl.__careerPlusGL) return false;
   gl.__careerPlusGL = true;
   const origVerbatim = gl.startGameVerbatim;
   if (typeof origVerbatim === 'function') {
     gl.startGameVerbatim = function cpStartGameVerbatim(exe, args, opts) {
-      const fixedArgs = sanitizeEpicCmd(args);
+      const fixedArgs = ensureNoEacWhenSafe(sanitizeEpicCmd(args));
       if (log && fixedArgs !== args) log('epic cmdline sanitized (preserved flags after username)');
       return origVerbatim.call(this, exe, fixedArgs, opts);
     };
@@ -1060,23 +1258,64 @@ function wrapGameLaunch(gl, log) {
   return true;
 }
 
+let appRootDirCache = '';
+
+function wrapScorebugMod(sbMod, log) {
+  if (!sbMod || typeof sbMod.specFor !== 'function' || sbMod.__cpSideWrap) return false;
+  sbMod.__cpSideWrap = true;
+  const origSpecFor = sbMod.specFor;
+  sbMod.specFor = function cpSideScoreBug(opts) {
+    if (opts && opts.fx && opts.fx.__cpSideMatch) {
+      const custom = playerPlus.scoreBugSpecForSideMatch(opts.fx, appRootDirCache);
+      if (custom) return custom;
+    }
+    return origSpecFor.apply(this, arguments);
+  };
+  if (typeof sbMod.baseHtml === 'function') {
+    const origBaseHtml = sbMod.baseHtml;
+    sbMod.baseHtml = function cpSideBaseHtml(spec, zoom) {
+      if (spec && spec.__cpFeerStyle) {
+        return playerPlus.renderSideScoreBugHtml(spec, zoom);
+      }
+      return origBaseHtml.apply(this, arguments);
+    };
+  }
+  if (log) log('wrapped scorebug.specFor + baseHtml for Feer 1v1 / RL6Mans / 2v2 Showmatches');
+  return true;
+}
+
 function installGameLaunchHook(log) {
   const tryNow = () => {
+    let foundGL = false;
     for (const k of Object.keys(Module._cache)) {
       if (/setup[\\/]game-launch\.js$/.test(k)) {
         if (wrapGameLaunch(Module._cache[k].exports, log)) log('wrapped Epic launch in ' + k);
-        return true;
+        foundGL = true;
+      }
+      if (/setup[\\/]scorebug\.js$/.test(k)) {
+        wrapScorebugMod(Module._cache[k].exports, log);
+      }
+      if (/renderer[\\/]i18n\.js$/.test(k)) {
+        registerItalianOnI18n(Module._cache[k].exports, log);
       }
     }
-    return false;
+    return foundGL;
   };
-  if (tryNow()) return;
+  tryNow();
+  if (Module.__cpModLoadWrapped) return;
+  Module.__cpModLoadWrapped = true;
   const origLoad = Module._load;
   Module._load = function cpModLoad(request, parent, isMain) {
     const out = origLoad.apply(this, arguments);
     try {
       if (out && typeof out === 'object' && typeof out.launchEpicToMenu === 'function' && !out.__careerPlusGL) {
         if (wrapGameLaunch(out, log)) log('wrapped Epic launch on load (' + request + ')');
+      }
+      if (out && typeof out === 'object' && typeof out.specFor === 'function' && /scorebug/i.test(String(request || '')) && !out.__cpSideWrap) {
+        wrapScorebugMod(out, log);
+      }
+      if (out && typeof out === 'object' && Array.isArray(out.LANGS) && typeof out.setLanguage === 'function' && !out.__cpItRegistered) {
+        registerItalianOnI18n(out, log);
       }
     } catch { }
     return out;
@@ -1099,6 +1338,7 @@ function attach(opts = {}) {
   if (engine.__careerPlus) return 'already';
 
   try {
+    appRootDirCache = path.resolve(path.dirname(lk), '..');
     wrapEngine(engine);
     const origStaffList = engine.staffList;
     if (typeof origStaffList === 'function') {
@@ -1110,22 +1350,35 @@ function attach(opts = {}) {
     staff.wrapStaffEngine(engine, { dataDirs: [path.join(path.dirname(lk), '..', 'data')] });
     yOverhaul.wrapYEngine(engine);
     crowd.wrapCrowdEngine(engine);
+    playerPlus.wrapPlayerEngine(engine);
+    // Custom in-game BakkesMod scorebug for playable RL6Mans, Feer 1v1 & 2v2 Showmatches
+    const sbMod = findCachedModule(/setup[\\/]scorebug\.js$/);
+    if (sbMod) wrapScorebugMod(sbMod, log);
+    // Register full Italiano (it-IT) localization in main process i18n
+    const i18nMod = findCachedModule(/renderer[\\/]i18n\.js$/);
+    if (i18nMod) registerItalianOnI18n(i18nMod, log);
     crowd.installBakkesCrowdPlugin(log);
-    const { BrowserWindow } = require('electron');
-    crowd.startCrowdWatcher(() => liveState, engine, (evtPayload) => {
+    const { app, BrowserWindow } = require('electron');
+    const crowdWatcher = crowd.startCrowdWatcher(() => liveState, engine, (evtPayload) => {
       const js = `window.__crowdPopPlay && window.__crowdPopPlay(${JSON.stringify(evtPayload)});`;
       for (const win of BrowserWindow.getAllWindows()) {
         if (win && !win.isDestroyed() && !win.__cpIntro && win.webContents && !win.webContents.isDestroyed()) {
-          win.webContents.executeJavaScript(js).catch(() => {});
+          win.webContents.executeJavaScript(js).catch(() => { });
         }
       }
     }, log);
+    if (app && typeof app.on === 'function' && crowdWatcher && typeof crowdWatcher.stop === 'function') {
+      app.on('before-quit', () => crowdWatcher.stop());
+      app.on('will-quit', () => crowdWatcher.stop());
+    }
     installTitleHook(engine, log);
     installGameLaunchHook(log);
     installUiHook(log);
     log('attached (Career+ + Staff Rework + Y Overhaul + LAN Crowd Pops) to ' + lk);
     if (opts.closeInspector) {
-      try { require('inspector').close(); } catch { }
+      // Defer closing the inspector by 150ms so V8 finishes returning 'wrapped' to launcher.js over the CDP socket first!
+      const tClose = setTimeout(() => { try { require('inspector').close(); } catch { } }, 150);
+      if (tClose.unref) tClose.unref();
     }
     return 'wrapped';
   } catch (e) {
@@ -1134,4 +1387,4 @@ function attach(opts = {}) {
   }
 }
 
-module.exports = { attach, patchSnapshot, wrapEngine, wrapGameLaunch, sanitizeEpicCmd, buildEarnedTitles, resolveUserTitle, catchUpTraining, fillAutoSlots };
+module.exports = { attach, patchSnapshot, wrapEngine, wrapGameLaunch, sanitizeEpicCmd, buildEarnedTitles, resolveUserTitle, safeGlowingTitleId, sanitizeMatchTitleLines, catchUpTraining, fillAutoSlots, loadItalianPack, registerItalianOnI18n };

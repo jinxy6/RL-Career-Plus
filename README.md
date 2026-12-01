@@ -1,8 +1,38 @@
 # RL Career+ (Community Add-on for RL Career Hub)
 
-**RL Career+** is a standalone, non-destructive community add-on for **RL Career Hub (`0.2.0-beta.33`)**. It launches alongside your existing install in-memory without modifying `RL Career Hub.exe`, `app.asar`, or breaking your existing saves.
+**RL Career+** is a standalone, non-destructive community add-on for **RL Career Hub (`0.2.0-beta.35/36`)**, supporting **both Manager Career and Player Career**. It launches alongside your existing install in-memory without modifying `RL Career Hub.exe`, `app.asar`, or breaking your existing saves.
 
-## What's New in v1.1
+## What's New in v1.2
+
+### 1. Pro Life Hub (Massive Player Career Expansion — 5 New Systems!)
+- **Playable (Live RLBot) OR Simmable Off-Pitch Modes:**
+  - **RL6Mans · Rank S (3v3 Bo5):** Drafted pro lobby with Shuffle button, official-style Blue vs Orange RL6Mans Shield icons, real pro bot titles, custom scorebug, and full between-game / post-series box score leaderboards.
+  - **Feer 1v1 Showmatch (Bo5 / Bo7):** Challenge top RLCS 1v1 stars & personal rivals live in Rocket League with national flags, prize purses, Rival H2H tracking, and `+25%` live-played bonus rewards.
+  - **Pro 2v2 Showmatch (Bo5):** Pick your teammate & opponent duo with **diagonal split half-flags** for mixed-nationality duos (e.g., France + Germany) across the loading curtain, in-game scorebug, and Full-Time leaderboard.
+  - **Go Live (Twitch / YouTube):** Stream ranked 2s & replay reviews for brand growth and cash; automatically locks off-pitch matches during active 3v3 RLCS Opens, Majors, Worlds, and FIFAe events.
+- **Personal Gear & Lifestyle Shop:** Balanced for both Real and Legacy economies across 4 categories (PC & Rig, Stream & Brand, Mental & Recovery, and multi-season Luxury Milestones up to the Youth Esports & Charity Foundation).
+- **Teammate Chemistry, Weekly 2s Hangouts & Pro Recruiting:** Build chemistry to unlock Duo Synergy, pitch friends from other orgs to management, and trigger ShiftRLCS transfer rumors.
+- **Post-Match Press Conferences:** Balanced Humble, Cocky / Villain Arc, and Team-First responses after big series and rivalry matches.
+- **Live RLCS GOAT Leaderboard & Trophy Room:** Ranks all 37+ RLCS legends (Turbopolsa, M0nkey M00n, BeastMode, Daniel, Atomic, dralii, zen, Rw9, and more) merged dynamically with every active pro in your save.
+
+### 2. Intercontinental Transfers (Both Modes!)
+- Foreign-region clubs (`EU ↔ NA ↔ MENA ↔ SAM`) can now submit official cross-region transfer offers for you in **Player Career**, and AI clubs execute background intercontinental signings in **both Player Career and Manager Career** (toggleable in **Career+**).
+
+### 3. Full Italian Localization (`Italiano` 🇮🇹)
+- Adds **Italiano (`it-IT`)** with the Italian flag to **Menu → Language** — translating all **5,749** base Beta.36 strings (dates, ordinals, country names, chats, emails, social posts, match commentary) **plus** all custom **RL Career+** tabs (`Vita Pro`, `Staff del Club`, `Centro Controllo RL Career+`, Crowd Audio, and notifications).
+
+### 4. 4-Slider Crowd Audio Mixer + 1v1 & 2v2 World Championship LAN Crowds
+- Added independent **Master**, **Goal & Shot**, **Save & Epic Save**, and **Ultras Kickoff** volume sliders with an ear-safe perceptual gain curve (default Master `45%`), accessible in **both Career+ and Setup** without jumping scroll position.
+- Enabled full LAN Arena crowd pops for **RLCS 1v1 World Championship** and **RLCS 2v2 World Championship** (while keeping online 1v1/2v2 Opens silent in `LAN Only` mode).
+
+### 5. UI, Profile & Stability Polish
+- **Broadcast Notifications Overhaul:** Clamped bottom-right toast stack (never goes off-screen).
+- **Tidy 2-Column Career+ Control Center:** Balanced masonry layout with zero blank gaps.
+- **Beta.36 Player Career Fixes:** Fixed clickable top-left profile badge & player stat modals after side-matches, fixed bot RLCS titles on drafted blue teammates, fixed zombie process cleanup & Beta Gate attach timeout, and preserved safe RLBot launches.
+
+---
+
+## Included from v1.1
 
 ### 1. Full Club Staff Rework (7 Roles × 3 Tiers + 70 IRL RLCS Coaches)
 - **Master/Detail Club Staff Tab:** Hire and upgrade across 7 specialized roles (**Scout**, **Mental Coach**, **Media Trainer**, **Assistant Coach**, **Engineer**, **Physiotherapist**, **Youth Development Coach**) in **Bad / Mid / Best** tiers with realistic signing fees and weekly wages.
@@ -57,8 +87,8 @@ Requirements: Windows 10/11 x64, Node.js, Visual Studio 2022 Build Tools (C++ x6
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-This compiles `rlcareerplus.dll` and `rlcareer_crowd.dll`, validates all JS modules, runs `test_addon.js` + `test_staff.js`, and outputs `RL Career Hub - Career+.exe`.
+This compiles `rlcareerplus.dll` and `rlcareer_crowd.dll`, validates all JS modules, runs `test_addon.js` + `test_staff.js` + `test_player_career.js`, and outputs `RL Career Hub - Career+.exe`.
 
 ---
 
-Tested on **RL Career Hub `0.2.0-beta.33`**.
+Tested on **RL Career Hub `0.2.0-beta.35/36`** (Manager Career & Player Career).

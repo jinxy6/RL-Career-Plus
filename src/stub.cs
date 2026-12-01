@@ -136,10 +136,19 @@ class Program {
 
             Process[] running = Process.GetProcessesByName("RL Career Hub");
             if (running.Length > 0) {
-                DialogResult ans = MessageBox.Show(
-                    "RL Career Hub is already running.\n\nClose it and relaunch with RL Career+?",
-                    "RL Career+", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (ans != DialogResult.Yes) return 0;
+                bool hasVisibleWindow = false;
+                foreach (Process r in running) {
+                    try {
+                        if (r.MainWindowHandle != IntPtr.Zero) { hasVisibleWindow = true; break; }
+                    } catch {}
+                }
+                if (hasVisibleWindow) {
+                    DialogResult ans = MessageBox.Show(
+                        "RL Career Hub is already running.\n\nClose it and relaunch with RL Career+?",
+                        "RL Career+", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (ans != DialogResult.Yes) return 0;
+                }
+                // Silently clean up headless/zombie background processes (or close confirmed visible instance)
                 foreach (Process r in running) {
                     try { r.Kill(); r.WaitForExit(3000); } catch {}
                 }
