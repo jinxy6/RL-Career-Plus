@@ -148,11 +148,192 @@
     return Math.pow(m, 1.55) * Math.pow(c, 1.45) * 0.78;
   }
 
+  let activeMusicNodes = [];
+  function stopVictoryMusic() {
+    for (const n of activeMusicNodes) {
+      try { if (typeof n.stop === 'function') n.stop(); } catch { }
+      try { if (typeof n.pause === 'function') { n.pause(); n.currentTime = 0; } } catch { }
+      try { if (typeof n.disconnect === 'function') n.disconnect(); } catch { }
+    }
+    activeMusicNodes = [];
+  }
+
+  // Plays the real bundled Heat Wave Drop (15s post-game outro) & Faith Endeavor (2:04 Major/Worlds/EWC championship anthem)!
+  async function playVictoryMusic(kind, toastText, evtOverride) {
+    const info = (typeof S !== 'undefined' && S && S.cpCrowd) ? S.cpCrowd : null;
+    if (info && info.victoryMusic === false && !toastText) return;
+    const masterVol = getVol('volume', evtOverride, info, 0.45);
+    const musicVol = getVol('musicVolume', evtOverride, info, 0.60);
+    const effVol = Math.max(0.08, Math.min(0.95, perceptualGain(masterVol || 0.55, musicVol || 0.65) * 1.45));
+    const isChamp = kind === 'championship' || kind === 'major';
+
+    stopVictoryMusic();
+    if (toastText && typeof showToast === 'function') showToast('🎵 ' + toastText);
+
+    // 1. Real MP3 asset (bundled Heat Wave Drop 15s / Faith Endeavor 2:04, or user override)
+    const trackUrl = isChamp
+      ? ((evtOverride && evtOverride.majorMusicUrl) || (info && info.majorMusicUrl))
+      : ((evtOverride && evtOverride.matchMusicUrl) || (info && info.matchMusicUrl));
+    if (trackUrl) {
+      // Try WebAudio AudioBuffer first (zero latency, crisp volume, immune to HTMLMediaElement quirks)
+      try {
+        const ac = getCtx();
+        const buf = await loadBuffer(trackUrl);
+        if (ac && buf) {
+          const src = ac.createBufferSource();
+          src.buffer = buf;
+          const gain = ac.createGain();
+          gain.gain.setValueAtTime(effVol, ac.currentTime);
+          src.connect(gain);
+          gain.connect(ac.destination);
+          src.start(0);
+          activeMusicNodes.push(src, gain);
+          return;
+        }
+      } catch { }
+      try {
+        const a = new Audio(trackUrl);
+        a.volume = Math.min(0.95, effVol);
+        activeMusicNodes.push(a);
+        await a.play();
+        return;
+      } catch { }
+    }
+
+    // 2. Built-in WebAudio RLCS Broadcast Outro / Championship Trophy-Lift Anthem
+    const ac = getCtx();
+    if (!ac) return;
+    const now = ac.currentTime + 0.05;
+    const master = ac.createGain();
+    master.gain.setValueAtTime(0.001, now);
+    master.gain.linearRampToValueAtTime(effVol * 0.65, now + 0.35);
+    const dur = isChamp ? 15.5 : 9.6;
+    master.gain.setValueAtTime(effVol * 0.65, now + dur - 2.2);
+    master.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    master.connect(ac.destination);
+    activeMusicNodes.push(master);
+
+    const bpm = isChamp ? 132 : 126;
+    const beat = 60 / bpm;
+    const bars = isChamp ? 8 : 5;
+
+    // Uplifting D-Major Championship progression (D - A - Bm - G) vs crisp Future-Bass Outro (F - G - Am - C)
+    const chords = isChamp
+      ? [
+          [146.83, 293.66, 369.99, 440.00, 587.33], // D major
+          [110.00, 220.00, 329.63, 440.00, 554.37], // A major
+          [123.47, 246.94, 369.99, 493.88, 587.33], // B minor
+          [98.00, 246.94, 293.66, 392.00, 493.88],  // G major
+        ]
+      : [
+          [174.61, 261.63, 349.23, 440.00], // F major
+          [196.00, 293.66, 392.00, 493.88], // G major
+          [220.00, 261.63, 329.63, 440.00], // A minor
+          [130.81, 261.63, 329.63, 392.00], // C major
+        ];
+
+    const leadMelody = isChamp
+      ? [587.33, 659.25, 739.99, 880.00, 739.99, 659.25, 587.33, 739.99, 880.00, 987.77, 1174.66, 987.77, 880.00, 739.99, 659.25, 587.33]
+      : [523.25, 659.25, 783.99, 659.25, 587.33, 659.25, 523.25, 440.00, 523.25, 659.25];
+
+    // Supersaw stadium pad chords with warm low-pass sweep
+    const padFilter = ac.createBiquadFilter();
+    padFilter.type = 'lowpass';
+    padFilter.frequency.setValueAtTime(isChamp ? 900 : 1200, now);
+    padFilter.frequency.exponentialRampToValueAtTime(isChamp ? 4600 : 3200, now + dur * 0.45);
+    padFilter.Q.value = 1.4;
+    padFilter.connect(master);
+
+    for (let b = 0; b < bars; b++) {
+      const ch = chords[b % chords.length];
+      const t0 = now + b * 4 * beat;
+      const tEnd = t0 + 4 * beat;
+      // Sub-bass root
+      const sub = ac.createOscillator();
+      const subG = ac.createGain();
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(ch[0] * 0.5, t0);
+      subG.gain.setValueAtTime(0.001, t0);
+      subG.gain.linearRampToValueAtTime(0.38, t0 + 0.08);
+      subG.gain.setValueAtTime(0.32, tEnd - 0.12);
+      subG.gain.linearRampToValueAtTime(0.001, tEnd);
+      sub.connect(subG); subG.connect(master);
+      sub.start(t0); sub.stop(tEnd + 0.02);
+      activeMusicNodes.push(sub);
+
+      // Detuned supersaw voices
+      for (let i = 1; i < ch.length; i++) {
+        for (const det of [-8, 8]) {
+          const osc = ac.createOscillator();
+          const g = ac.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(ch[i], t0);
+          osc.detune.setValueAtTime(det, t0);
+          g.gain.setValueAtTime(0.001, t0);
+          g.gain.linearRampToValueAtTime(0.065, t0 + 0.16);
+          g.gain.setValueAtTime(0.055, tEnd - 0.15);
+          g.gain.linearRampToValueAtTime(0.001, tEnd);
+          osc.connect(g); g.connect(padFilter);
+          osc.start(t0); osc.stop(tEnd + 0.02);
+          activeMusicNodes.push(osc);
+        }
+      }
+
+      // Punchy 4-on-the-floor arena kick + bright clap on beats 2 & 4
+      for (let k = 0; k < 4; k++) {
+        const tk = t0 + k * beat;
+        const kick = ac.createOscillator();
+        const kg = ac.createGain();
+        kick.type = 'sine';
+        kick.frequency.setValueAtTime(135, tk);
+        kick.frequency.exponentialRampToValueAtTime(40, tk + 0.14);
+        kg.gain.setValueAtTime(0.42, tk);
+        kg.gain.exponentialRampToValueAtTime(0.001, tk + 0.18);
+        kick.connect(kg); kg.connect(master);
+        kick.start(tk); kick.stop(tk + 0.2);
+        activeMusicNodes.push(kick);
+      }
+    }
+
+    // Sparkling RLCS broadcast lead synth / trophy-lift melody
+    const stepDur = beat * (isChamp ? 2 : 1.5);
+    for (let i = 0; i < leadMelody.length; i++) {
+      const tl = now + i * stepDur;
+      if (tl >= now + dur - 0.5) break;
+      const osc = ac.createOscillator();
+      const lg = ac.createGain();
+      osc.type = isChamp ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(leadMelody[i], tl);
+      const lf = ac.createBiquadFilter();
+      lf.type = 'lowpass';
+      lf.frequency.setValueAtTime(isChamp ? 3400 : 2800, tl);
+      lg.gain.setValueAtTime(0.001, tl);
+      lg.gain.linearRampToValueAtTime(isChamp ? 0.14 : 0.18, tl + 0.04);
+      lg.gain.exponentialRampToValueAtTime(0.001, tl + stepDur * 0.92);
+      osc.connect(lf); lf.connect(lg); lg.connect(master);
+      osc.start(tl); osc.stop(tl + stepDur);
+      activeMusicNodes.push(osc);
+    }
+  }
+
+  window.__cpPlayVictoryMusic = playVictoryMusic;
+  window.__cpStopVictoryMusic = stopVictoryMusic;
+
   async function playCrowdPop(evt) {
     const info = (typeof S !== 'undefined' && S && S.cpCrowd) ? S.cpCrowd : null;
     const type = (evt && evt.type) || 'goal';
     const isSave = type === 'save' || type === 'epic_save';
     const isKickoff = type === 'kickoff';
+
+    if (type === 'match_end' && evt && evt.victoryMusic !== false) {
+      playVictoryMusic(evt.musicKind || 'match_end', null, evt);
+      if (evt.crowdActive === false) return;
+    }
+
+    if (isKickoff) {
+      stopVictoryMusic();
+      if (evt && evt.ultrasWalkout === false) return;
+    }
 
     const masterVol = getVol('volume', evt, info, 0.45);
     const chanVol = isKickoff
@@ -271,23 +452,25 @@
     const goalPct = Math.round(getVol('goalVolume', null, c, 0.75) * 100);
     const savePct = Math.round(getVol('saveVolume', null, c, 0.70) * 100);
     const ultrasPct = Math.round(getVol('ultrasVolume', null, c, 0.65) * 100);
+    const musicPct = Math.round(getVol('musicVolume', null, c, 0.60) * 100);
     const nm = c.nextMatch || { active: false, label: 'LAN Mode' };
     return `
       <div class="cr-card" id="cr-lan-card">
         <div class="cr-head">
-          <span class="cr-title">🏟️ LAN Crowd Pops &amp; Arena Audio</span>
+          <span class="cr-title">🏟️ LAN Crowd Pops &amp; RLCS Victory Music</span>
           <span class="cr-badge ${nm.active ? 'on' : 'off'}">${nm.active ? '🔊 ' : '🔇 '}${String(nm.label || '').replace(/</g, '&lt;')}</span>
         </div>
         <div class="cr-sub">
-          Plays live crowd pops on Goals, Saves &amp; Epic Saves inside Rocket League during <b>Major Playoffs, 3v3 / 2v2 / 1v1 Worlds, FIFAe World Cup &amp; LAN Cups</b> (silent in Online Opens).
+          Live LAN arena crowd pops on Goals, Saves &amp; Kickoffs during <b>Major Playoffs, Worlds, EWC Riyadh &amp; FIFAe</b> — plus <b>RLCS Ending-Game &amp; Championship Victory Music</b>!
           ${c.dllInstalled ? '<span style="color:#4ade80;font-weight:800"> · BakkesMod plugin ready</span>' : '<span style="color:#fbbf24;font-weight:800"> · BakkesMod plugin pending</span>'}
         </div>
         <div class="cr-row">
-          <button type="button" class="cr-btn ${c.mode === 'lan' ? 'on' : ''}" data-cr-mode="lan">LAN Only (Playoffs/Worlds/FIFAe)</button>
+          <button type="button" class="cr-btn ${c.mode === 'lan' ? 'on' : ''}" data-cr-mode="lan">LAN Only (Playoffs/Worlds/EWC/FIFAe)</button>
           <button type="button" class="cr-btn ${c.mode === 'always' ? 'on' : ''}" data-cr-mode="always">Always On (All Matches)</button>
           <button type="button" class="cr-btn ${c.mode === 'off' ? 'on' : ''}" data-cr-mode="off">Off</button>
           <button type="button" class="cr-btn ${c.ultrasWalkout ? 'on' : ''}" data-cr-ultras="${c.ultrasWalkout ? '0' : '1'}">🥁 Ultras Kickoff: ${c.ultrasWalkout ? 'ON' : 'OFF'}</button>
           <button type="button" class="cr-btn ${c.saves ? 'on' : ''}" data-cr-saves="${c.saves ? '0' : '1'}">🛡️ Save Pops: ${c.saves ? 'ON' : 'OFF'}</button>
+          <button type="button" class="cr-btn ${c.victoryMusic !== false ? 'on' : ''}" data-cr-music="${c.victoryMusic !== false ? '0' : '1'}">🎵 Ending-Game Music: ${c.victoryMusic !== false ? 'ON' : 'OFF'}</button>
         </div>
         <div class="cr-mixer">
           <label class="cr-mix-row">
@@ -306,12 +489,18 @@
             <span class="cr-mix-top"><span>🥁 Ultras Kickoff Volume</span><span class="cr-mix-pct" data-cr-pct="ultrasVolume">${ultrasPct}%</span></span>
             <input type="range" data-cr-slider="ultrasVolume" data-cr-op="set-ultras-vol" min="0" max="100" value="${ultrasPct}">
           </label>
+          <label class="cr-mix-row">
+            <span class="cr-mix-top"><span>🎵 Ending-Game &amp; Victory Music</span><span class="cr-mix-pct" data-cr-pct="musicVolume">${musicPct}%</span></span>
+            <input type="range" data-cr-slider="musicVolume" data-cr-op="set-music-vol" min="0" max="100" value="${musicPct}">
+          </label>
         </div>
         <div class="cr-row">
           <button type="button" class="cr-btn gold" data-cr-test="goal">⚽ Test Goal Pop</button>
           <button type="button" class="cr-btn gold" data-cr-test="ot">🔥 Test OT Eruption</button>
           <button type="button" class="cr-btn" data-cr-test="epic_save">🛡️ Test Epic Save</button>
           <button type="button" class="cr-btn" data-cr-test="kickoff">🥁 Test Ultras Walkout</button>
+          <button type="button" class="cr-btn" data-cr-test="music_match">🎵 Test Match Outro</button>
+          <button type="button" class="cr-btn gold" data-cr-test="music_major">🏆 Test Major Victory Anthem</button>
         </div>
       </div>`;
   }
@@ -375,11 +564,20 @@
       return;
     }
 
+    const muBtn = t.closest('[data-cr-music]');
+    if (muBtn) {
+      e.stopPropagation();
+      await sendCrowdCmd({ op: 'set-music', enabled: muBtn.dataset.crMusic === '1' }, 'RLCS ending-game music updated!');
+      return;
+    }
+
     const testBtn = t.closest('[data-cr-test]');
     if (testBtn) {
       e.stopPropagation();
       const kind = testBtn.dataset.crTest;
       if (kind === 'ot') playCrowdPop({ type: 'goal', overtime: true, clock: 0, hype: 4 });
+      else if (kind === 'music_match') playVictoryMusic('match_end', 'Playing Heat Wave Drop (15s Outro)...');
+      else if (kind === 'music_major') playVictoryMusic('championship', 'Playing Faith Endeavor (2:04 Major/Worlds Win)...');
       else playCrowdPop({ type: kind, hype: 3 });
     }
   }, true);

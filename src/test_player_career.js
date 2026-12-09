@@ -743,6 +743,16 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
   assert(wrappedTomlTxt.includes('chem_relay.py'), 'Wrapped bot.toml runs chem_relay.py');
   assert(wrappedTomlTxt.includes('loadout_file = "C:/RL/loadout.toml"'), 'Wrapped bot.toml preserves exact loadout_file');
   assert(wrappedTomlTxt.includes('hivemind = true'), 'Wrapped bot.toml preserves hivemind flag');
+  // RLBot launches run_command via `cmd /c`: a command starting with a quote gets its outer quotes
+  // stripped and breaks on "C:/Program Files/..." (bot exits code 1 -> "community bot crashed").
+  const spacedOpts = { ...mockOpts, python: 'C:/Program Files/RL Career Hub/resources/python/python.exe' };
+  const spacedWrapped = applyChemistryRelayToMatchOpts(spacedOpts, state, null);
+  const spacedToml = fs.readFileSync(spacedWrapped.spec.cars[1].botToml, 'utf8');
+  const runLine = spacedToml.split('\n').find((l) => l.startsWith('run_command = '));
+  const runCmdVal = JSON.parse(runLine.slice('run_command = '.length));
+  assert(!runCmdVal.startsWith('"'), `Relay run_command must not start with a quote (got ${runCmdVal})`);
+  assert(runCmdVal.startsWith('.\\python.exe '), 'Relay run_command runs python relative to root_dir like vanilla');
+  assert(spacedToml.includes('root_dir = "C:/Program Files/RL Career Hub/resources/python"'), 'Relay root_dir is the bundled python folder');
   try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { }
 
   // 10d. Layer C: Match-Driven Chemistry Progression + New-Club Unfamiliarity
@@ -777,6 +787,191 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
   const zenRow = snap.chemistry.teammates.find((t) => t.id === 20);
   assert(zenRow && zenRow.ovrDelta === 3 && zenRow.antiChase && zenRow.wingPass, 'Snapshot exposes live match OVR delta & RLBot AI perks');
   console.log('[PASS] 10. Real In-Match Chemistry (Layer A bot/sim OVR + Layer B RLBot relay + Layer C match loop) verified!');
+}
+
+// =========================================================================
+// 11. Dream Club Career Path (3v3 / 2v2 / 1v1 RLCS Objectives, Series Length Scaling & Guaranteed Offer)
+// =========================================================================
+{
+  const { state, engine } = makePlayerCareerEnv({ economy: 'real', rating: 87, wallet: 30000 });
+  state.seriesLength = 'quick';
+  state.teams[0].region = 'EU';
+  state.teams[1].region = 'EU'; // Team Vitality (avg starters ~91 -> superteam)
+  state.teams[1].budget = 900000;
+  state.events = Array.from({ length: 10 }, (_, i) => ({ id: 200 + i, kind: i < 6 ? 'open' : (i < 8 ? 'major' : (i === 8 ? 'lcq' : 'worlds')), stage: 'upcoming' }));
+  let winOpen = false;
+  engine.transferWindow = () => ({ open: winOpen, closesOn: '2026-10-30' });
+  engine.ROSTER_MAX = 6;
+  engine.playerValue = (s, p) => 80000;
+  engine.wageFor = (p, s) => 3500;
+  engine.addDays = addDays;
+  engine.duelById = (s, id) => (s.duels && s.duels.events || []).find((d) => d && d.id === id) || null;
+  engine.userSideId = (s, fx) => {
+    if (fx.duelId != null) return fx.homeId;
+    return s.userTeamId;
+  };
+
+  // Check seriesLength scaling across quick / shortened / authentic
+  const quickT = playerPlus.computeCareerPathBaseTargets(engine, state, state.teams[1]);
+  state.seriesLength = 'shortened';
+  const shortT = playerPlus.computeCareerPathBaseTargets(engine, state, state.teams[1]);
+  state.seriesLength = 'authentic';
+  const authT = playerPlus.computeCareerPathBaseTargets(engine, state, state.teams[1]);
+  assert(quickT.goals < shortT.goals && shortT.goals < authT.goals, `Goals scale by seriesLength (${quickT.goals} < ${shortT.goals} < ${authT.goals})`);
+  assert(quickT.astSaves < shortT.astSaves && shortT.astSaves < authT.astSaves, `Ast+Saves scale by seriesLength (${quickT.astSaves} < ${shortT.astSaves} < ${authT.astSaves})`);
+  assert.strictEqual(quickT.wins, shortT.wins, 'Series wins target is independent of Bo1/Bo3/Bo7');
+
+  // Lock Target Club on quick mode
+  state.seriesLength = 'quick';
+  const setRes = engine.placeBet(state, 'pc:' + JSON.stringify({ op: 'set-career-path', clubId: 2 }));
+  assert.strictEqual(setRes.ok, true, 'Set Target Club Vitality succeeds');
+
+  // Inside Connection discount when 65+ chem with zen (id 20 on Vitality)
+  const snapBeforeConn = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  const goalsNoConn = snapBeforeConn.careerPath.active.objectives.find((o) => o.key === 'goals').target;
+  state.cpPlayer.chemistry['20'] = 72;
+  const snapWithConn = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  const goalsWithConn = snapWithConn.careerPath.active.objectives.find((o) => o.key === 'goals').target;
+  assert(snapWithConn.careerPath.active.insideConn && goalsWithConn < goalsNoConn, `Inside Connection reduces goal target (${goalsNoConn} -> ${goalsWithConn})`);
+
+  // Setup official 2v2 RLCS and 1v1 RLCS duel events + entry sides
+  state.duels = {
+    events: [
+      { id: 701, name: 'RLCS 2v2 Open 1', mode: '2v2' },
+      { id: 702, name: 'RLCS 1v1 Open 1', mode: '1v1' },
+    ],
+  };
+  state.teams.push(
+    { id: 801, name: 'You & Vatira', entry: true, playerIds: [10, 11] },
+    { id: 802, name: 'YouPro 1v1', entry: true, playerIds: [10] },
+    { id: 803, name: 'Opp Duo', playerIds: [20, 21] },
+    { id: 804, name: 'Opp 1v1', playerIds: [20] }
+  );
+
+  // Add fixtures: 1 official 3v3 win, 1 official 2v2 win, 1 official 1v1 win, PLUS side-match & FIFAe (must be ignored!)
+  state.fixtures.push(
+    {
+      id: 9001, eventId: 200, homeId: 1, awayId: 2, played: true, homeWins: 1, awayWins: 0, winnerId: 1,
+      games: [{ homeLines: [{ id: 10, goals: 12, assists: 8, saves: 10 }] }],
+    },
+    {
+      id: 9002, duelId: 701, homeId: 801, awayId: 803, played: true, homeWins: 3, awayWins: 1, winnerId: 801,
+      games: [{ homeLines: [{ id: 10, goals: 10, assists: 6, saves: 8 }] }],
+    },
+    {
+      id: 9003, duelId: 702, homeId: 802, awayId: 804, played: true, homeWins: 3, awayWins: 2, winnerId: 802,
+      games: [{ homeLines: [{ id: 10, goals: 9, assists: 0, saves: 12 }] }],
+    },
+    // MUST BE IGNORED: Side match (RL6Mans / Feer 1v1)
+    {
+      id: 99000099, __cpSideMatch: true, duelId: -99, homeId: 1, awayId: 990002, played: true, homeWins: 3, awayWins: 0, winnerId: 1,
+      games: [{ homeLines: [{ id: 10, goals: 50, assists: 50, saves: 50 }] }],
+    },
+    // MUST BE IGNORED: FIFAe World Cup
+    {
+      id: 9005, wcId: 44, homeId: 1, awayId: 2, played: true, homeWins: 3, awayWins: 0, winnerId: 1,
+      games: [{ homeLines: [{ id: 10, goals: 50, assists: 50, saves: 50 }] }],
+    }
+  );
+
+  const snapMid = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  const cpMid = snapMid.careerPath.active;
+  assert.strictEqual(cpMid.byMode['3v3'], 1, 'Official 3v3 RLCS match counted');
+  assert.strictEqual(cpMid.byMode['2v2'], 1, 'Official 2v2 RLCS match counted');
+  assert.strictEqual(cpMid.byMode['1v1'], 1, 'Official 1v1 RLCS match counted');
+  assert.strictEqual(cpMid.objectives.find((o) => o.key === 'wins').current, 3, 'Exactly 3 official RLCS wins counted (side match & FIFAe ignored!)');
+  assert.strictEqual(cpMid.objectives.find((o) => o.key === 'goals').current, 31, 'Exactly 31 official RLCS goals counted (12+10+9)');
+  assert.strictEqual(cpMid.objectives.find((o) => o.key === 'astSaves').current, 44, 'Exactly 44 official RLCS assists+saves counted (18+14+12)');
+
+  // Finish remaining wins & OVR + Special Mission while transfer window is CLOSED -> waitingWindow = true
+  state.players[0].rating = 92;
+  for (let k = 0; k < 16; k++) {
+    state.fixtures.push({
+      id: 9100 + k, eventId: 201, homeId: 1, awayId: 2, played: true, homeWins: 1, awayWins: 0, winnerId: 1,
+      games: [{ homeLines: [{ id: 10, goals: 1, assists: 0, saves: 1 }] }],
+    });
+  }
+  // Verify preview & 5th Special Mission exists on Superteam Vitality and blocks completion until met!
+  const snapNeedSpec = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  const vitClubPreview = snapNeedSpec.careerPath.availableClubs.find((c) => c.id === 2);
+  assert(vitClubPreview && vitClubPreview.preview && vitClubPreview.preview.special, 'Available clubs include View Challenges preview + Special Mission');
+  assert.strictEqual(snapNeedSpec.careerPath.active.totalCount, 5, 'Superteam Career Path has 5 objectives (4 core + 1 Special Mission)');
+  assert.strictEqual(snapNeedSpec.careerPath.active.completed, false, 'Superteam path stays incomplete until Special Mission is finished');
+
+  // Satisfy Superteam Special Mission (win Open + win Major -> satisfies open_win, major_win, two_titles, lan_top4!)
+  state.events[0].stage = 'done';
+  state.events[0].championId = 1;
+  state.events[0].standings = [{ teamId: 1, placement: 1 }];
+  state.events[6].stage = 'done'; // Major 1
+  state.events[6].championId = 1;
+  state.events[6].standings = [{ teamId: 1, placement: 1 }];
+
+  const snapWait = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  assert.strictEqual(snapWait.careerPath.active.completed, true, 'All 5 Career Path objectives (including Special Mission) completed');
+  assert.strictEqual(snapWait.careerPath.active.waitingWindow, true, 'Waits cleanly while transfer window is closed');
+  assert.strictEqual(snapWait.careerPath.active.offerSent, false, 'Does not send offer before window opens');
+
+  // Open transfer window -> guaranteed vanilla career_offer delivered!
+  winOpen = true;
+  const snapDone = playerPlus.buildPlayerPlusSnapshot(engine, state);
+  assert.strictEqual(snapDone.careerPath.active.offerSent, true, 'Guaranteed Career Path offer sent when window opens');
+  const cpOffer = (state.careerMove && state.careerMove.offers || []).find((o) => o && o.careerPath);
+  assert(cpOffer && cpOffer.status === 'pending' && cpOffer.clubId === 2, 'Vanilla pending career_offer created for Vitality');
+  assert(state.inbox.some((m) => m && m.type === 'career_offer' && m.actionable && m.data && m.data.offerId === cpOffer.id), 'Actionable Dream Move inbox letter sent');
+  console.log('[PASS] 11. Dream Club Career Path (3v3/2v2/1v1 RLCS, seriesLength scaling, side-match exclusion, Inside Connection & guaranteed offer) verified!');
+}
+
+// =========================================================================
+// 12. Cross-Region Player Transfer Region Sync (EU -> NA Open Redraw Fix)
+// =========================================================================
+{
+  let progressed = 0;
+  const xEng = {
+    isPlayerCareer: () => true,
+    progressEvents: (st) => {
+      progressed++;
+      for (const ev of st.events) {
+        if (ev.stage === 'pending' && ev.kind === 'open') {
+          ev.stage = 'groups';
+          ev.field = st.teams.filter((t) => t.region === st.userRegion).map((t) => t.id);
+        }
+      }
+    },
+  };
+  const xState = {
+    mode: 'player',
+    real: true,
+    userRegion: 'eu',
+    userTeamId: 2, // Moved to M80 (NA) while userRegion was stuck on 'eu'!
+    currentDate: '2027-03-10',
+    nextId: 5000,
+    regions: [{ id: 'eu', name: 'Europe' }, { id: 'na', name: 'North America' }],
+    teams: [
+      { id: 1, name: 'Gentle Mates', region: 'eu' },
+      { id: 2, name: 'M80', region: 'na' },
+    ],
+    events: [
+      { id: 10, kind: 'open', name: 'Open 4', regionId: 'eu', stage: 'groups', field: [1], groups: [{}], slots: [{}] },
+      { id: 11, kind: 'open', name: 'Open 5', regionId: 'eu', stage: 'pending', field: [] },
+    ],
+    duels: { events: [{ id: 50, kind: 'open', regionId: 'eu', stage: 'pending' }] },
+    fixtures: [
+      { id: 900, eventId: 10, homeId: 1, awayId: 1, played: false },
+    ],
+    pendingMatch: 900,
+    inbox: [],
+  };
+  const syncRes = playerPlus.syncUserRegionAfterCrossRegionMove(xEng, xState);
+  assert(syncRes && syncRes.oldRegion === 'eu' && syncRes.newRegion === 'na', 'Detects cross-region move EU -> NA');
+  assert.strictEqual(xState.userRegion, 'na', 'Updates state.userRegion to na');
+  assert.strictEqual(xState.pendingMatch, null, 'Clears stale old-region pendingMatch');
+  assert.strictEqual(xState.fixtures.length, 0, 'Removes unplayed old-region Open fixtures');
+  assert.strictEqual(xState.events[0].regionId, 'na', 'Switches unplayed Open 4 to NA');
+  assert.deepStrictEqual(xState.events[0].field, [2], 'Re-draws Open 4 with NA clubs via progressEvents');
+  assert.strictEqual(xState.events[1].regionId, 'na', 'Switches future Open 5 to NA');
+  assert.strictEqual(xState.duels.events[0].regionId, 'na', 'Switches regional 1v1/2v2 Duels to NA');
+  assert.strictEqual(progressed, 1, 'Invokes progressEvents to re-draw NA Open immediately');
+  console.log('[PASS] 12. Cross-Region Transfer userRegion sync & unplayed Open redraw verified!');
 }
 
 console.log('\nALL PLAYER CAREER+ TESTS PASSED!');

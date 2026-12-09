@@ -153,7 +153,9 @@ assert.strictEqual(resolveUserTitle(titleState, userPl, mockTitlesMod).display, 
 assert.strictEqual(safeGlowingTitleId('RLCS_2026_Major_2_Champion', 'RLCS 2026 Paris Major Champion'), 'RLCS_2024_World_Champion');
 assert.strictEqual(safeGlowingTitleId('RLCS_21_22_World_Champion', 'RLCS 2021-22 World Champion'), 'RLCS_2024_World_Champion');
 assert.strictEqual(safeGlowingTitleId('RLCS_2026_Contender', 'RLCS 2027 Contender'), 'RLCS_2024_Contender');
+assert.strictEqual(safeGlowingTitleId('RLCS_2025_Challenger', 'RLCS 2025 Challenger'), 'RLCS_2024_Contender');
 assert.strictEqual(safeGlowingTitleId('ESLMonthlyChampion', 'FIFAe World Cup 2029 Champion'), 'ESLMonthlyChampion');
+assert.strictEqual(safeGlowingTitleId('RLCS_2026_World_Champion', 'EWC 2027 Champion'), 'ESLMonthlyChampion');
 const fixedLines = sanitizeMatchTitleLines([
   'seikoo\tRLCS_21_22_World_Champion\t',
   'atow\tRLCS_2026_Major_2_Champion\tRLCS 2026 Paris Major Champion',

@@ -950,7 +950,8 @@
       border:1px solid rgba(56,226,255,.22)!important;border-radius:12px!important;
       box-shadow:inset 0 3px 0 var(--cp-pm),0 18px 40px rgba(0,0,0,.55)!important;
       transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease!important}
-    body.cp-themed .pm-tile.pm-door-load{--cp-pm:#fbbf24}
+    body.cp-themed .pm-tile.pm-door-load,body.cp-themed .pm-tile.pm-door-kick{--cp-pm:#fbbf24}
+    body.cp-themed .pm-tile.pm-door-career{--cp-pm:#00d4ff}
     body.cp-themed .pm-tile.pm-door-world,body.cp-themed .pm-tile.pm-player{--cp-pm:#a855f7}
     body.cp-themed .pm-tile:hover{
       transform:translateY(-4px)!important;border-color:var(--cp-pm)!important;
@@ -1007,6 +1008,25 @@
     body.cp-themed .pl-act.danger:hover{background:#dc2626!important;color:#fff!important}
     body.cp-themed .pre-back,body.cp-themed .pl-hint{color:#c4daef!important}
     body.cp-themed .pre-key{background:#122034!important;border:1px solid #305074!important;color:#7ee8fa!important}
+    /* Beta.38 Kick Off & Kickoff Strat Training Dark Esports styling */
+    body.cp-themed .kst-tabs{gap:8px;margin-bottom:6px}
+    body.cp-themed .kst-tab{background:#121c2c!important;border:1px solid #263b56!important;color:#b8cfe5!important;border-radius:8px!important}
+    body.cp-themed .kst-tab:hover{border-color:#38e2ff!important;color:#fff!important}
+    body.cp-themed .kst-tab.on{background:linear-gradient(135deg,#0284c7,#00d4ff)!important;border-color:#67e8f9!important;color:#041521!important}
+    body.cp-themed .kst-card{background:#121b2a!important;border:1px solid #253852!important;border-radius:9px!important}
+    body.cp-themed .kst-card.picked{border-color:#00d4ff!important;box-shadow:inset 0 0 0 2px #00d4ff,0 6px 18px rgba(0,212,255,.18)!important}
+    body.cp-themed .kst-card.learned{border-color:rgba(74,222,128,.55)!important}
+    body.cp-themed .kst-name{color:#f1f6fd!important}
+    body.cp-themed .kst-about{background:#101928!important;border:1px solid #243850!important;border-radius:9px!important}
+    body.cp-themed .ko{background:linear-gradient(180deg,rgba(6,11,20,.65) 0%,rgba(6,10,18,.82) 55%,rgba(4,7,14,.94) 100%)!important}
+    body.cp-themed .ko-who{background:#111b2c!important;border:1px solid #263d5a!important;border-radius:10px 10px 0 0!important}
+    body.cp-themed .ko-club{background:linear-gradient(160deg,#142136 0%,#0b1322 100%)!important;border:1px solid #263d5a!important;border-top:none!important}
+    body.cp-themed .ko-club-name{color:#ffffff!important}
+    body.cp-themed .x-reply-btn{background:#152236!important;border:1px solid #2c4666!important;color:#7ee8fa!important;border-radius:6px!important}
+    body.cp-themed .x-reply-btn:hover{background:#0284c7!important;border-color:#38e2ff!important;color:#fff!important}
+    body.cp-themed .x-reply-box{background:#0e1726!important;border:1px solid #263c58!important;border-radius:8px!important}
+    body.cp-themed .x-reply-opt{background:#152236!important;border:1px solid #29415e!important;color:#e6f1fc!important}
+    body.cp-themed .x-reply-opt:hover{background:#1b314d!important;border-color:#38e2ff!important;color:#fff!important}
     .pre.cp-home.cp-anim .cp-home-hero{opacity:0;animation:cpHomeRise .7s cubic-bezier(.16,1,.3,1) .05s forwards}
     .pre.cp-home.cp-anim .pre-door{opacity:0;animation:cpDoorRise .68s cubic-bezier(.16,1,.3,1) forwards}
     .pre.cp-home.cp-anim .pre-door:nth-child(1){animation-delay:.12s}
@@ -1246,6 +1266,8 @@
       skipCapped: c.skipCapped !== false,
       fixTitles: c.fixTitles !== false,
       intercontinental: c.intercontinental !== false,
+      rlcsBroadcastHud: c.rlcsBroadcastHud !== false,
+      rlcsPostGame: c.rlcsPostGame !== false,
       sessions: c.sessions || 0,
       lastAutoDate: c.lastAutoDate || null,
       lastNotice: c.lastNotice || null,
@@ -1716,6 +1738,8 @@
           ${prefToggleHtml('vis_glint', 'Tier Card Shimmer Animations', 'Animate silver, gold, and 90+ elite training slot borders & glints.', true)}
           ${prefToggleHtml('vis_inlineBar', 'Training Quick-Bar', 'Show the compact RL Career+ quick-toggle strip inside Training.', true)}
           ${cfgToggleHtml('fixTitles', 'Fix Black / Missing In-Game Titles', 'Uses guaranteed-glowing RLCS & Gold TitleIds and fills elder pro title text so titles never render black or invisible in Rocket League.', cfg.fixTitles !== false)}
+          ${cfgToggleHtml('rlcsBroadcastHud', 'RLCS 2026 Animated Broadcast Top Bar (No Sponsors)', 'Replaces the static top scorebug inside Rocket League with a 144fps animated RLCS 2026 HUD featuring sliding full-team-name kickoff/goal wings and crimson Overtime banner.', cfg.rlcsBroadcastHud !== false)}
+          ${cfgToggleHtml('rlcsPostGame', 'RLCS 2026 Post-Game Broadcast Stats Screen', 'Replaces the plain between-games leaderboard with the animated RLCS 2026 6-column stats board, tug-of-war bars, MVP star & Heat Wave Drop outro while the next game loads.', cfg.rlcsPostGame !== false)}
           ${cfgToggleHtml('intercontinental', 'Intercontinental Transfers (EU ↔ NA ↔ MENA ↔ SAM)', 'Allows clubs from other regions to make offers for you (Player Career) and execute cross-region AI signings during transfer windows in both modes.', cfg.intercontinental !== false)}
         </div>
       </div>`;
@@ -2799,6 +2823,8 @@
       if (getTheme() !== 'careerplus') return h;
       const isNewPm = h.includes('pm-tile');
       if (isNewPm) {
+        h = appendPmCta(h, 'data-action="pre-career"', 'ENTER CAREER');
+        h = appendPmCta(h, 'data-action="pre-kickoff"', 'PLAY NOW');
         h = appendPmCta(h, 'data-action="pre-new"', 'START CAREER');
         h = appendPmCta(h, 'data-action="pre-load"', 'CONTINUE');
         h = appendPmCta(h, 'data-action="pre-worlds"', 'OPEN EDITOR');
@@ -2822,6 +2848,18 @@
       h = enhanceDoorBtn(h, 'data-action="pre-load"', HOME_SVGS.loadSave, loadTag, 'CONTINUE');
       h = enhanceDoorBtn(h, 'data-action="pre-worlds"', HOME_SVGS.worlds, 'CUSTOM ROSTERS', 'OPEN EDITOR');
       h = h.replace('<div class="pre-foot">', '<div class="pre-foot"><button type="button" class="cp-foot-btn cyan" data-cp-act="replay-intro">&#9654; Watch Intro</button>');
+      return h;
+    };
+  }
+  if (typeof preCareerHtml === 'function') {
+    const origPreCareer = preCareerHtml;
+    preCareerHtml = function () {
+      let h = origPreCareer.apply(this, arguments);
+      if (getTheme() !== 'careerplus') return h;
+      if (h.includes('pm-tile')) {
+        h = appendPmCta(h, 'data-action="pre-new"', 'START CAREER');
+        h = appendPmCta(h, 'data-action="pre-load"', 'CONTINUE');
+      }
       return h;
     };
   }

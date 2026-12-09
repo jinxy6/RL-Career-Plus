@@ -192,6 +192,7 @@ const FAMOUS_1V1_NAMES = new Set([
   'zen', 'rw9', 'mawkzy', 'dralii', 'nass', 'diaz', 'daniel', 'firstkiller',
   'vatira', 'nwpo', 'kiileerrz', 'trk511', 'yanxnz', 'appjack', 'apparentlyjack',
   'joreuz', 'khalid', 'okhalid', 'atow', 'atow.', 'chronic', 'beastmode',
+  'kofyr', 'acronik', 'scrub killa', 'fairy peak!', 'aztral', 'garrettg', 'kaydop',
 ]);
 
 const STREAM_EVENTS = [
@@ -393,9 +394,36 @@ function ensurePlayerPlusState(engine, state) {
   if (!pc.sideMatchSeq) pc.sideMatchSeq = 1;
   if (!pc.sixmansSeed) pc.sixmansSeed = 1;
   if (pc.liveMatch === undefined) pc.liveMatch = null;
+  if (!pc.careerPath || typeof pc.careerPath !== 'object') {
+    pc.careerPath = {
+      season: Number(state.season || state.seasonYear || 1),
+      clubId: null,
+      clubName: '',
+      clubRegion: '',
+      clubAvgOvr: 0,
+      tier: '',
+      seriesLength: 'shortened',
+      setDate: '',
+      seenFxIds: {},
+      progress: { wins: 0, goals: 0, astSaves: 0, byMode: { '3v3': 0, '2v2': 0, '1v1': 0 } },
+      baseTargets: null,
+      completed: false,
+      offerSent: false,
+      offerId: null,
+      signed: false,
+      history: [],
+    };
+  }
+  if (!Array.isArray(pc.careerPath.history)) pc.careerPath.history = [];
+  if (!pc.careerPath.seenFxIds || typeof pc.careerPath.seenFxIds !== 'object') pc.careerPath.seenFxIds = {};
+  if (!pc.careerPath.progress || typeof pc.careerPath.progress !== 'object') {
+    pc.careerPath.progress = { wins: 0, goals: 0, astSaves: 0, byMode: { '3v3': 0, '2v2': 0, '1v1': 0 } };
+  }
+  if (!pc.careerPath.progress.byMode) pc.careerPath.progress.byMode = { '3v3': 0, '2v2': 0, '1v1': 0 };
 
   syncLegacyPassive(engine, state, pc);
   repairIntercontinentalOffers(engine, state);
+  syncCareerPathProgress(engine, state, pc);
   return pc;
 }
 
@@ -1782,7 +1810,109 @@ function getCareerMoveStore(state) {
 }
 
 // Auto-repair stale v1.2.0 intercontinental offers (orphaned state.careerMoves, status: 'open', or NaN fee) on load
+// ============================================================================
+// Cross-Region Player Transfer Fix:
+// Vanilla answerCareerOffer / processCareerBids never updates state.userRegion
+// when a Player Career user signs with a club in another region (e.g. EU -> NA),
+// leaving all subsequent Opens simming in the old region and skipping the user!
+// Auto-syncs state.userRegion, pending/unstarted Opens & 1v1/2v2 Duels, and
+// auto-heals already-affected saves (like v1.2.1 saves) immediately on load.
+// ============================================================================
+function syncUserRegionAfterCrossRegionMove(engine, state, rand) {
+  if (!state || !state.real || state.userTeamId == null) return null;
+  const myTeam = (state.teams || []).find((t) => t && !t.national && t.id === state.userTeamId);
+  if (!myTeam || !myTeam.region) return null;
+  const newRegion = myTeam.region;
+  const oldRegion = state.userRegion;
+  if (!oldRegion || oldRegion === newRegion) return null;
+
+  state.userRegion = newRegion;
+  const removedFxIds = new Set();
+  let redrawnEvents = 0;
+
+  for (const ev of (state.events || [])) {
+    if (!ev || ev.stage === 'done') continue;
+    if (ev.kind === 'major' || ev.kind === 'worlds') continue;
+    if (ev.regionId === oldRegion) ev.regionId = newRegion;
+
+    // If an Open or LCQ was already drawn for the OLD region but has ZERO played matches,
+    // clear its stale old-region fixtures and reset to 'pending' so it re-draws for newRegion!
+    const evFxs = (state.fixtures || []).filter((f) => f && f.eventId === ev.id);
+    const anyPlayed = evFxs.some((f) => f.played || (Array.isArray(f.games) && f.games.length > 0));
+    if (!anyPlayed && ev.stage !== 'pending') {
+      for (const f of evFxs) removedFxIds.add(f.id);
+      ev.stage = 'pending';
+      ev.opened = false;
+      ev.field = [];
+      ev.groups = [];
+      ev.slots = [];
+      ev.placings = [];
+      ev.championId = null;
+      delete ev.__cpTop32Done;
+      delete ev.cpQualifier;
+      redrawnEvents++;
+    }
+  }
+
+  // Also sync unplayed regional 1v1 / 2v2 RLCS duel events
+  if (state.duels && Array.isArray(state.duels.events)) {
+    for (const d of state.duels.events) {
+      if (!d || d.stage === 'done' || d.kind === 'finals') continue;
+      if (d.regionId === oldRegion) {
+        const dFxs = (state.fixtures || []).filter((f) => f && f.duelId === d.id);
+        const anyPlayed = dFxs.some((f) => f.played || (Array.isArray(f.games) && f.games.length > 0));
+        if (!anyPlayed) {
+          d.regionId = newRegion;
+          if (d.stage !== 'pending') {
+            for (const f of dFxs) removedFxIds.add(f.id);
+            d.stage = 'pending';
+            d.opened = false;
+            d.field = [];
+            d.groups = [];
+            d.slots = [];
+          }
+        }
+      }
+    }
+  }
+
+  if (removedFxIds.size > 0 && Array.isArray(state.fixtures)) {
+    state.fixtures = state.fixtures.filter((f) => !f || !removedFxIds.has(f.id));
+    if (state.pendingMatch != null && removedFxIds.has(state.pendingMatch)) {
+      state.pendingMatch = null;
+    }
+  }
+
+  // Immediately re-draw any due event in the new region via vanilla progressEvents
+  if (redrawnEvents > 0 && engine && typeof engine.progressEvents === 'function') {
+    try {
+      const rng = typeof rand === 'function' ? rand : () => 0.5;
+      engine.progressEvents(state, rng);
+    } catch { }
+  }
+
+  // Also run Top 32 qualifier cut if world-expansion is loaded and an Open was redrawn
+  try {
+    const regObj = (state.regions || []).find((r) => r && r.id === newRegion);
+    const regLabel = (regObj && regObj.name) || String(newRegion).toUpperCase();
+    if (Array.isArray(state.inbox)) {
+      state.inbox.unshift({
+        id: (state.nextId = (state.nextId || 25000) + 1),
+        date: state.currentDate || '2026-09-01',
+        from: 'RLCS Competition Committee',
+        subject: `Region Transfer Approved: Welcome to ${regLabel}!`,
+        body: `Your registration has officially transferred to ${myTeam.name} (${regLabel}). All upcoming RLCS Opens, regional qualifiers, and standings now track ${regLabel}.`,
+        read: false,
+        type: 'info',
+      });
+    }
+  } catch { }
+
+  return { oldRegion, newRegion, club: myTeam.name, redrawnEvents };
+}
+
 function repairIntercontinentalOffers(engine, state) {
+  syncUserRegionAfterCrossRegionMove(engine, state);
   if (!isPC(engine, state)) return;
   if (!state.careerMove && !state.careerMoves) return;
   const cm = getCareerMoveStore(state);
@@ -1984,6 +2114,688 @@ function processIntercontinentalTransfers(engine, state, rand) {
   return out;
 }
 
+// --- Feature 6: Dream Club Career Path (Official 3v3 / 2v2 / 1v1 RLCS Objectives + Special Missions) ---
+const CAREER_PATH_TABLES = {
+  wins: { accessible: 6, contender: 12, superteam: 18 },
+  goals: {
+    quick:     { accessible: 10, contender: 20, superteam: 32 },
+    shortened: { accessible: 24, contender: 45, superteam: 72 },
+    authentic: { accessible: 42, contender: 80, superteam: 125 },
+  },
+  astSaves: {
+    quick:     { accessible: 14, contender: 28, superteam: 45 },
+    shortened: { accessible: 34, contender: 65, superteam: 105 },
+    authentic: { accessible: 60, contender: 115, superteam: 185 },
+  },
+};
+
+const SPECIAL_MISSIONS = {
+  contender: [
+    { id: 'open_top4',    label: 'Reach Top 4 in an RLCS Open (3v3 / 2v2 / 1v1)', target: 1 },
+    { id: 'open_win',     label: 'Win an RLCS Regional Open (3v3 / 2v2 / 1v1)',   target: 1 },
+    { id: 'major_qual',   label: 'Qualify for an RLCS Major or Worlds',           target: 1 },
+    { id: 'playoff_wins', label: 'Win 3 RLCS Playoff Series (QF / SF / Final)',    target: 3 },
+  ],
+  superteam: [
+    { id: 'major_win',  label: 'Win an RLCS Major or World Championship',          target: 1 },
+    { id: 'open_win',   label: 'Win an RLCS Regional Open (3v3 / 2v2 / 1v1)',      target: 1 },
+    { id: 'two_titles', label: 'Win 2 RLCS Titles This Season (3v3 / 2v2 / 1v1)',  target: 2 },
+    { id: 'lan_top4',   label: 'Reach Top 4 at an RLCS Major or Worlds',           target: 1 },
+  ],
+};
+
+function pickSpecialMission(tier, season, clubId) {
+  const pool = SPECIAL_MISSIONS[tier];
+  if (!pool || !pool.length) return null;
+  const idx = Math.floor(hashSeed(`cp_special|${season || 2026}|${clubId || 0}|${tier}`) * pool.length) % pool.length;
+  return { ...pool[idx] };
+}
+
+function clubAvgStarterOvr(engine, state, club) {
+  if (!club || !Array.isArray(club.playerIds) || !club.playerIds.length) return 78;
+  const ratings = club.playerIds
+    .map((pid) => (typeof engine?.playerById === 'function' ? engine.playerById(state, pid) : (state.players || []).find((p) => p && p.id === pid)))
+    .filter((p) => p && !p.retired)
+    .map((p) => Number(p.rating) || 74)
+    .sort((a, b) => b - a)
+    .slice(0, 3);
+  if (!ratings.length) return 78;
+  return Math.round((ratings.reduce((s, r) => s + r, 0) / ratings.length) * 10) / 10;
+}
+
+function clubTierFromAvg(avgOvr) {
+  if (avgOvr >= 88) return 'superteam';
+  if (avgOvr >= 82) return 'contender';
+  return 'accessible';
+}
+
+function detectSeriesLengthKey(state) {
+  const raw = String((state && state.seriesLength) || 'shortened').toLowerCase();
+  if (raw === 'quick' || raw === 'authentic' || raw === 'shortened') return raw;
+  return 'shortened';
+}
+
+function remainingSeasonScale(state) {
+  const evs = (state && Array.isArray(state.events)) ? state.events.filter((e) => e && ['open', 'major', 'lcq', 'worlds'].includes(String(e.kind || '').toLowerCase())) : [];
+  if (!evs.length) return 1.0;
+  const rem = evs.filter((e) => String(e.stage || '').toLowerCase() !== 'done' && !e.done).length;
+  return clamp(rem / evs.length, 0.40, 1.0);
+}
+
+function findInsideConnection(state, pc, club) {
+  if (!club || !Array.isArray(club.playerIds) || !pc || !pc.chemistry) return null;
+  let best = null;
+  for (const pid of club.playerIds) {
+    const chem = Number(pc.chemistry[String(pid)] ?? 0);
+    if (chem >= 65 && (!best || chem > best.chem)) {
+      const p = (state.players || []).find((x) => x && x.id === pid);
+      if (p) best = { id: p.id, name: p.name, chem };
+    }
+  }
+  return best;
+}
+
+function computeCareerPathBaseTargets(engine, state, club) {
+  const avgOvr = clubAvgStarterOvr(engine, state, club);
+  const tier = clubTierFromAvg(avgOvr);
+  const sl = detectSeriesLengthKey(state);
+  const scale = remainingSeasonScale(state);
+  const ovrTarget = tier === 'superteam'
+    ? clamp(Math.round(avgOvr) - 1, 82, 95)
+    : tier === 'contender'
+      ? clamp(Math.round(avgOvr) - 2, 74, 94)
+      : clamp(Math.round(avgOvr) - 4, 68, 92);
+  const wins = Math.max(3, Math.round(CAREER_PATH_TABLES.wins[tier] * scale));
+  const goals = Math.max(5, Math.round(CAREER_PATH_TABLES.goals[sl][tier] * scale));
+  const astSaves = Math.max(7, Math.round(CAREER_PATH_TABLES.astSaves[sl][tier] * scale));
+  const curSeason = Number((state && (state.season || state.seasonYear)) || 2026);
+  const special = pickSpecialMission(tier, curSeason, club && club.id);
+  return { avgOvr, tier, seriesLength: sl, scale, ovr: ovrTarget, wins, goals, astSaves, special };
+}
+
+function evaluateSpecialMissionProgress(engine, state, cp) {
+  const sp = cp && cp.baseTargets && cp.baseTargets.special;
+  if (!sp || !sp.id) return { current: 0, target: 0, done: true };
+  const tid = state.userTeamId;
+  const uid = state.userPlayerId;
+  const seenEv = cp.seenEventIds || {};
+  const evs = Array.isArray(state.events) ? state.events : [];
+  const duels = (state.duels && Array.isArray(state.duels.events)) ? state.duels.events : [];
+  const teamLookup = (id) => (typeof engine?.teamById === 'function' ? engine.teamById(state, id) : (state.teams || []).find((t) => t && t.id === id));
+  const isUserDuelSide = (sideId) => {
+    if (sideId == null) return false;
+    const t = teamLookup(sideId);
+    return !!(t && ((Array.isArray(t.playerIds) && t.playerIds.includes(uid)) || t.entry));
+  };
+
+  let openTop4 = 0;
+  let openWins = 0;
+  let majorWins = 0;
+  let majorQual = 0;
+  let lanTop4 = 0;
+  let totalTitles = 0;
+
+  for (const ev of evs) {
+    if (!ev || seenEv[String(ev.id)]) continue;
+    const k = String(ev.kind || '').toLowerCase();
+    const isOpen = k === 'open' || k === 'regional';
+    const isLan = k === 'major' || k === 'worlds';
+    if (!isOpen && !isLan && k !== 'lcq') continue;
+
+    if (isLan) {
+      const inField = Array.isArray(ev.field) && ev.field.includes(tid);
+      const inStand = Array.isArray(ev.standings) && ev.standings.some((s) => s && s.teamId === tid);
+      const inFix = (state.fixtures || []).some((fx) => fx && !fx.__cpSideMatch && fx.eventId === ev.id && (fx.homeId === tid || fx.awayId === tid));
+      if (inField || inStand || inFix) majorQual++;
+    }
+
+    if (ev.stage === 'done' || ev.done || ev.championId != null) {
+      const row = Array.isArray(ev.standings) ? ev.standings.find((s) => s && s.teamId === tid) : null;
+      const wonEv = ev.championId === tid || (row && Number(row.placement) === 1);
+      const top4Ev = wonEv || (row && Number(row.placement) > 0 && Number(row.placement) <= 4);
+      if (wonEv) {
+        totalTitles++;
+        if (isOpen) openWins++;
+        if (isLan) majorWins++;
+      }
+      if (top4Ev) {
+        if (isOpen) openTop4++;
+        if (isLan) lanTop4++;
+      }
+    }
+  }
+
+  for (const d of duels) {
+    if (!d || seenEv['duel_' + d.id]) continue;
+    const nm = String(d.name || d.kind || '').toLowerCase();
+    const isLanDuel = nm.includes('major') || nm.includes('world');
+    if (d.stage === 'done' || d.done || d.championId != null) {
+      if (isUserDuelSide(d.championId)) {
+        totalTitles++;
+        if (isLanDuel) majorWins++;
+        else openWins++;
+      }
+      if (Array.isArray(d.standings)) {
+        const dr = d.standings.find((s) => s && isUserDuelSide(s.teamId));
+        if (dr && Number(dr.placement) > 0 && Number(dr.placement) <= 4) {
+          if (isLanDuel) lanTop4++;
+          else openTop4++;
+        }
+      }
+    }
+  }
+
+  // Also credit playoff-stage wins / finals / semis directly from tracked fixtures (supports 3v3, 2v2, and 1v1 RLCS!)
+  const p = cp.progress || {};
+  const playoffWins = Number(p.playoffWins || 0);
+  if ((p.finalWinsOpen || 0) > openWins) openWins = p.finalWinsOpen;
+  if ((p.finalWinsLan || 0) > majorWins) majorWins = p.finalWinsLan;
+  if ((p.semiOrBetterOpen || 0) > openTop4) openTop4 = p.semiOrBetterOpen;
+  if ((p.semiOrBetterLan || 0) > lanTop4) lanTop4 = p.semiOrBetterLan;
+  totalTitles = Math.max(totalTitles, openWins + majorWins);
+
+  let cur = 0;
+  if (sp.id === 'open_top4') cur = openTop4;
+  else if (sp.id === 'open_win') cur = openWins;
+  else if (sp.id === 'major_qual') cur = majorQual;
+  else if (sp.id === 'playoff_wins') cur = playoffWins;
+  else if (sp.id === 'major_win') cur = majorWins;
+  else if (sp.id === 'two_titles') cur = totalTitles;
+  else if (sp.id === 'lan_top4') cur = lanTop4;
+
+  const target = Math.max(1, Number(sp.target) || 1);
+  return { current: Math.min(cur, target), target, done: cur >= target };
+}
+
+function getEffectiveCareerPathTargets(cp, insideConn) {
+  const base = cp && cp.baseTargets;
+  if (!base) return null;
+  const disc = insideConn ? 0.85 : 1.0;
+  return {
+    ovr: base.ovr,
+    wins: base.wins,
+    goals: Math.max(3, Math.round(base.goals * disc)),
+    astSaves: Math.max(4, Math.round(base.astSaves * disc)),
+  };
+}
+
+// Strictly matches official RLCS 3v3, 2v2, and 1v1 fixtures ONLY.
+// Excludes RL6Mans, Feer 1v1 Showmatch, Pro 2v2 Showmatch, Ranked 2s, and FIFAe World Cup.
+function classifyOfficialRlcsFixture(engine, state, fx) {
+  if (!fx || fx.__cpSideMatch || fx.wcId != null || Number(fx.duelId) === -99) return null;
+  const uid = state.userPlayerId;
+  if (fx.duelId != null) {
+    const duel = (typeof engine?.duelById === 'function' ? engine.duelById(state, fx.duelId) : null)
+      || ((state.duels && Array.isArray(state.duels.events)) ? state.duels.events.find((d) => d && d.id === fx.duelId) : null);
+    if (!duel) return null;
+    let mySideId = typeof engine?.userSideId === 'function' ? engine.userSideId(state, fx) : null;
+    const teamLookup = (tid) => (typeof engine?.teamById === 'function' ? engine.teamById(state, tid) : (state.teams || []).find((t) => t && t.id === tid));
+    if (mySideId == null) {
+      for (const sid of [fx.homeId, fx.awayId]) {
+        const t = teamLookup(sid);
+        if (t && ((Array.isArray(t.playerIds) && t.playerIds.includes(uid)) || t.entry)) {
+          mySideId = sid;
+          break;
+        }
+      }
+    }
+    if (mySideId == null) return null;
+    const mySide = teamLookup(mySideId);
+    const size = mySide && Array.isArray(mySide.playerIds) ? mySide.playerIds.length : (String(duel.mode || duel.name || '').includes('1v1') ? 1 : 2);
+    return { mode: size === 1 ? '1v1' : '2v2', mySideId };
+  }
+  if (fx.homeId !== state.userTeamId && fx.awayId !== state.userTeamId) return null;
+  return { mode: '3v3', mySideId: state.userTeamId };
+}
+
+function extractUserFixtureContrib(engine, state, fx, mySideId) {
+  const uid = state.userPlayerId;
+  const me = getUserPlayer(engine, state);
+  const meLow = String((me && me.name) || '').toLowerCase().trim();
+  const isHome = fx.homeId === mySideId;
+  const myWins = isHome ? (fx.homeWins ?? 0) : (fx.awayWins ?? 0);
+  const oppWins = isHome ? (fx.awayWins ?? 0) : (fx.homeWins ?? 0);
+  const won = fx.winnerId != null ? (fx.winnerId === mySideId) : (myWins > oppWins);
+
+  let goals = 0;
+  let assists = 0;
+  let saves = 0;
+  for (const g of (fx.games || [])) {
+    if (!g) continue;
+    const sideLines = isHome ? g.homeLines : g.awayLines;
+    let matchedLine = null;
+    if (Array.isArray(sideLines) && sideLines.length) {
+      matchedLine = sideLines.find((ln) => ln && (ln.id === uid || ln.me || (meLow && String(ln.name || '').toLowerCase().trim() === meLow)));
+    }
+    if (!matchedLine && Array.isArray(g.players)) {
+      matchedLine = g.players.find((ln) => ln && (ln.id === uid || ln.me || (meLow && String(ln.name || '').toLowerCase().trim() === meLow)));
+    }
+    if (matchedLine) {
+      goals += Number(matchedLine.goals) || 0;
+      assists += Number(matchedLine.assists) || 0;
+      saves += Number(matchedLine.saves) || 0;
+    } else {
+      const scorers = isHome ? g.homeScorers : g.awayScorers;
+      if (Array.isArray(scorers)) {
+        for (const sid of scorers) if (sid === uid) goals++;
+      }
+    }
+  }
+  return { won, goals, assists, saves, astSaves: assists + saves };
+}
+
+function safeTransferWindow(engine, state) {
+  if (typeof engine?.transferWindow === 'function') {
+    try {
+      const tw = engine.transferWindow(state);
+      if (tw && typeof tw === 'object') return tw;
+    } catch { }
+  }
+  return { open: false };
+}
+
+function deliverCareerPathOffer(engine, state, pc) {
+  const cp = pc.careerPath;
+  if (!cp || cp.clubId == null || cp.offerSent || cp.signed) return null;
+  const tw = safeTransferWindow(engine, state);
+  if (!tw || !tw.open) return null;
+
+  const me = getUserPlayer(engine, state);
+  const myTeam = (state.teams || []).find((t) => t && t.id === state.userTeamId);
+  const target = (state.teams || []).find((t) => t && !t.national && t.id === cp.clubId);
+  if (!me || me.retired || !target || !myTeam || target.id === myTeam.id) return null;
+
+  const rosterMax = engine.ROSTER_MAX || 6;
+  // Ensure target club has a roster slot so vanilla careerBuyerReady never rejects an earned Dream Move!
+  if (Array.isArray(target.playerIds) && target.playerIds.length >= rosterMax) {
+    const bench = target.playerIds
+      .map((pid) => (state.players || []).find((p) => p && p.id === pid))
+      .filter((p) => p && !p.isUser)
+      .sort((a, b) => (a.rating || 70) - (b.rating || 70));
+    if (bench.length) {
+      const drop = bench[0];
+      target.playerIds = target.playerIds.filter((id) => id !== drop.id);
+      drop.teamId = -1;
+    }
+  }
+
+  const today = state.currentDate || '2026-09-01';
+  const baseVal = safePlayerValue(engine, state, me);
+  let fee = Math.max(1000, Math.round(baseVal / 1000) * 1000);
+  if (Number.isFinite(Number(target.budget)) && target.budget >= 1000 && target.budget < fee) {
+    fee = Math.max(1000, Math.floor(target.budget / 1000) * 1000);
+  }
+  if (Number.isFinite(Number(target.budget)) && target.budget < fee) {
+    target.budget = fee + 10000;
+  }
+
+  const baseWage = safePlayerWage(engine, state, me, target);
+  const offerWage = Math.max(100, Math.round((Math.max(me.wage || 0, baseWage) * 1.15) / 50) * 50);
+  const role = typeof engine?.careerRoleAt === 'function' ? engine.careerRoleAt(state, me, target) : 'starter';
+  const expDate = typeof engine?.addDays === 'function' ? engine.addDays(today, 12) : today;
+  const expires = (tw.closesOn && String(tw.closesOn) < String(expDate)) ? tw.closesOn : expDate;
+  const seasons = 3;
+
+  const cm = getCareerMoveStore(state);
+  const offer = {
+    id: (cm.nextId = (cm.nextId || 1) + 1),
+    clubId: target.id,
+    fee,
+    wage: offerWage,
+    offerWage,
+    seasons,
+    role,
+    maxWage: Math.round((offerWage * 1.25) / 50) * 50,
+    date: today,
+    status: 'pending',
+    final: false,
+    expires,
+    intercontinental: target.region !== myTeam.region,
+    careerPath: true,
+  };
+  cm.offers.push(offer);
+  if (cm.offers.length > 20) cm.offers = cm.offers.slice(-20);
+  cm.lastBidOn = today;
+
+  cp.offerSent = true;
+  cp.offerId = offer.id;
+
+  pushVanillaInbox(state, {
+    type: 'career_offer',
+    title: `🎯 Dream Move: ${target.name} want to sign you!`,
+    body: `You completed every Career Path objective set by ${target.name}${target.region ? ` (${target.region})` : ''}! They have submitted a guaranteed contract offer: $${fee.toLocaleString()} transfer fee and $${offerWage.toLocaleString()}/wk for ${seasons} seasons. Open it to sign, counter, or decline by ${expires}. ${role === 'starter' ? 'They are signing you to start.' : 'They are signing you as a squad player.'}`,
+    data: { offerId: offer.id, teamId: target.id },
+    actionable: true,
+  });
+  pushSocialPost(engine, state, {
+    name: 'ShiftRLCS',
+    handle: 'ShiftRLE',
+    club: 'Transfer Insider',
+    followers: 340000,
+    text: `🎯 DREAM MOVE CONFIRMED: After hitting every performance target this season, ${me.name} has received an official contract offer from ${target.name}${target.region ? ` (${target.region})` : ''}! Is the move finally happening? 🔥👀`,
+    viral: 2.5,
+  });
+
+  pc.noticeSeq++;
+  pc.lastEvent = { seq: pc.noticeSeq, kind: 'careerpath', msg: `🎯 Career Path Complete! ${target.name} sent you an official contract offer — check Inbox or Agency → Offers!` };
+  return { id: offer.id, club: target.name, fee, wage: offerWage, role };
+}
+
+function syncCareerPathProgress(engine, state, pc) {
+  if (!pc || !pc.careerPath) return null;
+  const cp = pc.careerPath;
+  const curSeason = Number(state.season || state.seasonYear || 1);
+
+  // New season rollover: archive previous season target and clear for fresh choice (unless offer still pending in off-season)
+  if (cp.season && cp.season !== curSeason) {
+    if (cp.clubId != null) {
+      cp.history.unshift({
+        season: cp.season,
+        clubName: cp.clubName,
+        clubRegion: cp.clubRegion,
+        tier: cp.tier,
+        completed: !!cp.completed,
+        signed: !!(cp.signed || state.userTeamId === cp.clubId),
+      });
+      if (cp.history.length > 12) cp.history.length = 12;
+    }
+    cp.season = curSeason;
+    if (!cp.completed || cp.offerSent || cp.signed || state.userTeamId === cp.clubId) {
+      cp.clubId = null;
+      cp.clubName = '';
+      cp.clubRegion = '';
+      cp.clubAvgOvr = 0;
+      cp.tier = '';
+      cp.baseTargets = null;
+      cp.seenFxIds = {};
+      cp.seenEventIds = {};
+      cp.progress = {
+        wins: 0,
+        goals: 0,
+        astSaves: 0,
+        playoffWins: 0,
+        semiOrBetterOpen: 0,
+        semiOrBetterLan: 0,
+        majorQual: 0,
+        openWin: 0,
+        majorWin: 0,
+        titles: 0,
+        byMode: { '3v3': 0, '2v2': 0, '1v1': 0 },
+      };
+      cp.completed = false;
+      cp.offerSent = false;
+      cp.offerId = null;
+      cp.signed = false;
+    }
+  }
+
+  if (cp.clubId == null) return null;
+  if (state.userTeamId === cp.clubId) {
+    cp.signed = true;
+    cp.completed = true;
+    return null;
+  }
+
+  const targetClub = (state.teams || []).find((t) => t && !t.national && t.id === cp.clubId);
+  if (!targetClub) return null;
+  cp.clubName = targetClub.name;
+  cp.clubRegion = targetClub.region || '';
+
+  // Scan played official 3v3 / 2v2 / 1v1 RLCS fixtures since path was set
+  for (const fx of (state.fixtures || [])) {
+    if (!fx || !fx.played || fx.id == null) continue;
+    const key = String(fx.id);
+    if (cp.seenFxIds[key]) continue;
+    const info = classifyOfficialRlcsFixture(engine, state, fx);
+    if (!info) continue;
+    cp.seenFxIds[key] = true;
+    const c = extractUserFixtureContrib(engine, state, fx, info.mySideId);
+    if (c.won) cp.progress.wins++;
+    cp.progress.goals += c.goals;
+    cp.progress.astSaves += c.astSaves;
+    cp.progress.byMode[info.mode] = (cp.progress.byMode[info.mode] || 0) + 1;
+
+    // Track playoff / semi / final progress for Contender & Superteam Special Missions
+    const stg = String(fx.stage || fx.round || '').toLowerCase();
+    const isPlayoff = /upper|lower|quarter|semi|final|qf|sf|playoff/.test(stg);
+    const isSemiOrFinal = /semi|final|\bsf\b/.test(stg);
+    const isFinal = /\bfinal\b/.test(stg) && !/semi|quarter/.test(stg);
+    const evObj = fx.eventId != null ? (state.events || []).find((e) => e && e.id === fx.eventId) : null;
+    const duelObj = fx.duelId != null ? ((state.duels && state.duels.events) || []).find((d) => d && d.id === fx.duelId) : null;
+    const evTag = String((evObj && evObj.kind) || (duelObj && (duelObj.name || duelObj.kind)) || '').toLowerCase();
+    const isLan = evTag.includes('major') || evTag.includes('world');
+    if (c.won && isPlayoff) cp.progress.playoffWins = (cp.progress.playoffWins || 0) + 1;
+    if (isSemiOrFinal) {
+      if (isLan) cp.progress.semiOrBetterLan = (cp.progress.semiOrBetterLan || 0) + 1;
+      else cp.progress.semiOrBetterOpen = (cp.progress.semiOrBetterOpen || 0) + 1;
+    }
+    if (c.won && isFinal) {
+      if (isLan) cp.progress.finalWinsLan = (cp.progress.finalWinsLan || 0) + 1;
+      else cp.progress.finalWinsOpen = (cp.progress.finalWinsOpen || 0) + 1;
+    }
+  }
+
+  const me = getUserPlayer(engine, state);
+  const inside = findInsideConnection(state, pc, targetClub);
+  const eff = getEffectiveCareerPathTargets(cp, inside);
+  if (!eff || !me) return null;
+
+  const ovrDone = Math.round(me.rating || 0) >= eff.ovr;
+  const winsDone = cp.progress.wins >= eff.wins;
+  const goalsDone = cp.progress.goals >= eff.goals;
+  const astSavesDone = cp.progress.astSaves >= eff.astSaves;
+  const specialRes = evaluateSpecialMissionProgress(engine, state, cp);
+
+  if (ovrDone && winsDone && goalsDone && astSavesDone && specialRes.done) {
+    cp.completed = true;
+    if (!cp.offerSent) {
+      return deliverCareerPathOffer(engine, state, pc);
+    }
+  }
+  return null;
+}
+
+function handleSetCareerPath(engine, state, clubId) {
+  const pc = ensurePlayerPlusState(engine, state);
+  if (!pc) return { ok: false, error: 'Career Path is Player Career only.' };
+  const target = (state.teams || []).find((t) => t && !t.national && Number(t.id) === Number(clubId));
+  if (!target) return { ok: false, error: 'Club not found.' };
+  if (target.id === state.userTeamId) return { ok: false, error: 'You already play for this club.' };
+
+  const cp = pc.careerPath;
+  if (cp.clubId != null && cp.clubId !== target.id && !cp.signed) {
+    const insideCur = findInsideConnection(state, pc, (state.teams || []).find((t) => t && t.id === cp.clubId));
+    const effCur = getEffectiveCareerPathTargets(cp, insideCur);
+    if (cp.completed || cp.offerSent) {
+      return { ok: false, error: 'Current Career Path is already completed for this season.' };
+    }
+    if (effCur) {
+      const doneCnt = (cp.progress.wins >= effCur.wins ? 1 : 0)
+        + (cp.progress.goals >= effCur.goals ? 1 : 0)
+        + (cp.progress.astSaves >= effCur.astSaves ? 1 : 0);
+      if (doneCnt >= 2) {
+        return { ok: false, error: 'Locked in for this season (already completed 2+ stat objectives).' };
+      }
+    }
+  }
+
+  const base = computeCareerPathBaseTargets(engine, state, target);
+  // Snapshot already-played fixture & finished event IDs so ONLY progress after setting this path counts
+  const seen = {};
+  for (const fx of (state.fixtures || [])) {
+    if (fx && fx.played && fx.id != null) seen[String(fx.id)] = true;
+  }
+  const seenEv = {};
+  for (const ev of (state.events || [])) {
+    if (ev && (ev.stage === 'done' || ev.done) && ev.id != null) seenEv[String(ev.id)] = true;
+  }
+  for (const d of ((state.duels && state.duels.events) || [])) {
+    if (d && (d.stage === 'done' || d.done) && d.id != null) seenEv['duel_' + d.id] = true;
+  }
+
+  cp.season = Number(state.season || state.seasonYear || 1);
+  cp.clubId = target.id;
+  cp.clubName = target.name;
+  cp.clubRegion = target.region || '';
+  cp.clubAvgOvr = base.avgOvr;
+  cp.tier = base.tier;
+  cp.seriesLength = base.seriesLength;
+  cp.setDate = state.currentDate || '2026-09-01';
+  cp.seenFxIds = seen;
+  cp.seenEventIds = seenEv;
+  cp.progress = { wins: 0, goals: 0, astSaves: 0, playoffWins: 0, finalWinsOpen: 0, finalWinsLan: 0, semiOrBetterOpen: 0, semiOrBetterLan: 0, byMode: { '3v3': 0, '2v2': 0, '1v1': 0 } };
+  cp.baseTargets = { ovr: base.ovr, wins: base.wins, goals: base.goals, astSaves: base.astSaves, special: base.special || null };
+  cp.completed = false;
+  cp.offerSent = false;
+  cp.offerId = null;
+  cp.signed = false;
+
+  const totalObj = base.special ? 5 : 4;
+  pc.noticeSeq++;
+  pc.lastEvent = { seq: pc.noticeSeq, kind: 'careerpath', msg: `🎯 Target Club locked: ${target.name} (${target.region || 'RLCS'})! Complete all ${totalObj} official RLCS objectives for a guaranteed offer.` };
+  return { ok: true, club: target.name, tier: base.tier, targets: cp.baseTargets };
+}
+
+function handleClearCareerPath(engine, state) {
+  const pc = ensurePlayerPlusState(engine, state);
+  if (!pc) return { ok: false, error: 'Career Path is Player Career only.' };
+  const cp = pc.careerPath;
+  if (cp.completed && !cp.signed && !cp.offerSent) {
+    return { ok: false, error: 'Career Path already completed — waiting for transfer window offer!' };
+  }
+  cp.clubId = null;
+  cp.clubName = '';
+  cp.clubRegion = '';
+  cp.clubAvgOvr = 0;
+  cp.tier = '';
+  cp.baseTargets = null;
+  cp.seenFxIds = {};
+  cp.progress = { wins: 0, goals: 0, astSaves: 0, byMode: { '3v3': 0, '2v2': 0, '1v1': 0 } };
+  cp.completed = false;
+  cp.offerSent = false;
+  cp.offerId = null;
+  cp.signed = false;
+  return { ok: true };
+}
+
+function buildCareerPathSnapshot(engine, state, pc) {
+  const cp = pc.careerPath;
+  const me = getUserPlayer(engine, state);
+  const myOvr = Math.round((me && me.rating) || 70);
+  const tw = safeTransferWindow(engine, state);
+  const sl = detectSeriesLengthKey(state);
+
+  const availableClubs = (state.teams || [])
+    .filter((t) => t && !t.national && t.id !== state.userTeamId && t.id !== SIDE_OPP_TEAM_ID && Array.isArray(t.playerIds) && t.playerIds.length > 0)
+    .map((t) => {
+      const base = computeCareerPathBaseTargets(engine, state, t);
+      const friend = findInsideConnection(state, pc, t);
+      const disc = friend ? 0.85 : 1.0;
+      return {
+        id: t.id,
+        name: t.name,
+        region: String(t.region || 'RLCS').toUpperCase(),
+        avgOvr: base.avgOvr,
+        tier: base.tier,
+        friendName: friend ? friend.name : null,
+        friendChem: friend ? friend.chem : 0,
+        preview: {
+          ovr: base.ovr,
+          wins: base.wins,
+          goals: Math.max(3, Math.round(base.goals * disc)),
+          astSaves: Math.max(4, Math.round(base.astSaves * disc)),
+          special: base.special || null,
+          insideConn: !!friend,
+        },
+      };
+    })
+    .sort((a, b) => b.avgOvr - a.avgOvr || a.name.localeCompare(b.name));
+
+  let active = null;
+  if (cp && cp.clubId != null && cp.baseTargets) {
+    const club = (state.teams || []).find((t) => t && t.id === cp.clubId);
+    const inside = club ? findInsideConnection(state, pc, club) : null;
+    const eff = getEffectiveCareerPathTargets(cp, inside);
+    const objectives = [
+      {
+        key: 'ovr',
+        label: 'Reach Target OVR',
+        current: myOvr,
+        target: eff.ovr,
+        done: myOvr >= eff.ovr,
+        pct: clamp(Math.round((myOvr / Math.max(1, eff.ovr)) * 100), 0, 100),
+      },
+      {
+        key: 'wins',
+        label: 'RLCS Series Wins (3v3 / 2v2 / 1v1)',
+        current: cp.progress.wins,
+        target: eff.wins,
+        done: cp.progress.wins >= eff.wins,
+        pct: clamp(Math.round((cp.progress.wins / Math.max(1, eff.wins)) * 100), 0, 100),
+      },
+      {
+        key: 'goals',
+        label: 'RLCS Goals (3v3 / 2v2 / 1v1)',
+        current: cp.progress.goals,
+        target: eff.goals,
+        done: cp.progress.goals >= eff.goals,
+        pct: clamp(Math.round((cp.progress.goals / Math.max(1, eff.goals)) * 100), 0, 100),
+      },
+      {
+        key: 'astSaves',
+        label: 'RLCS Assists + Saves (3v3 / 2v2 / 1v1)',
+        current: cp.progress.astSaves,
+        target: eff.astSaves,
+        done: cp.progress.astSaves >= eff.astSaves,
+        pct: clamp(Math.round((cp.progress.astSaves / Math.max(1, eff.astSaves)) * 100), 0, 100),
+      },
+    ];
+    if (cp.baseTargets.special) {
+      const spRes = evaluateSpecialMissionProgress(engine, state, cp);
+      objectives.push({
+        key: 'special',
+        isSpecial: true,
+        missionId: cp.baseTargets.special.id,
+        label: cp.baseTargets.special.label,
+        current: spRes.current,
+        target: spRes.target,
+        done: spRes.done,
+        pct: clamp(Math.round((spRes.current / Math.max(1, spRes.target)) * 100), 0, 100),
+      });
+    }
+    const doneStatCount = objectives.slice(1).filter((o) => o.done).length;
+    const completedCount = objectives.filter((o) => o.done).length;
+    active = {
+      clubId: cp.clubId,
+      clubName: cp.clubName,
+      clubRegion: String(cp.clubRegion || 'RLCS').toUpperCase(),
+      clubAvgOvr: cp.clubAvgOvr,
+      tier: cp.tier,
+      seriesLength: cp.seriesLength || sl,
+      insideConn: !!inside,
+      insideFriendName: inside ? inside.name : null,
+      insideFriendChem: inside ? inside.chem : 0,
+      objectives,
+      completedCount,
+      totalCount: objectives.length,
+      completed: !!cp.completed,
+      offerSent: !!cp.offerSent,
+      signed: !!cp.signed,
+      waitingWindow: !!(cp.completed && !cp.offerSent && !cp.signed && !(tw && tw.open)),
+      canSwitch: !cp.completed && !cp.offerSent && doneStatCount < 2,
+      byMode: cp.progress.byMode || { '3v3': 0, '2v2': 0, '1v1': 0 },
+    };
+  }
+
+  return {
+    seriesLength: sl,
+    windowOpen: !!(tw && tw.open),
+    active,
+    availableClubs,
+    history: (cp && cp.history) ? cp.history.slice(0, 6) : [],
+  };
+}
+
 // --- Command Router (`pc:` prefix) ---
 function handlePlayerCommand(engine, state, cmd) {
   if (!isPC(engine, state)) {
@@ -2001,6 +2813,8 @@ function handlePlayerCommand(engine, state, cmd) {
   }
   if (cmd.op === 'chem-hangout') return handleChemHangout(engine, state, cmd.targetId);
   if (cmd.op === 'recruit-friend') return handleRecruitFriend(engine, state, cmd.targetId);
+  if (cmd.op === 'set-career-path') return handleSetCareerPath(engine, state, cmd.clubId);
+  if (cmd.op === 'clear-career-path') return handleClearCareerPath(engine, state);
   if (cmd.op === 'interview') return handleInterview(engine, state, cmd.tone);
   if (cmd.op === 'dismiss-interview') {
     const pc = ensurePlayerPlusState(engine, state);
@@ -2375,6 +3189,7 @@ function buildPlayerPlusSnapshot(engine, state) {
       pending: pc.interviews.pending,
       history: pc.interviews.history.slice(0, 8),
     },
+    careerPath: buildCareerPathSnapshot(engine, state, pc),
     legacy: computeLegacyAndGoat(engine, state, pc, bonuses),
     lastEvent: pc.lastEvent || null,
   };
@@ -2524,24 +3339,34 @@ function wrapPlayerEngine(engine) {
         if (me && pc) me.__cpDeclineShield = getOwnedBonuses(pc).declineShield || 0;
       }
       const runPostDay = () => {
+        let cpOffer = null;
+        try { syncUserRegionAfterCrossRegionMove(engine, state, typeof rand === 'function' ? rand : null); } catch { }
         if (pcMode) {
           applyWeeklyPassiveTick(engine, state);
           scanRecentMatchesForPress(engine, state);
+          try {
+            const pc = ensurePlayerPlusState(engine, state);
+            cpOffer = syncCareerPathProgress(engine, state, pc);
+          } catch { }
         }
+        let icOut = null;
         try {
-          return processIntercontinentalTransfers(engine, state, typeof rand === 'function' ? rand : null);
-        } catch { return null; }
+          icOut = processIntercontinentalTransfers(engine, state, typeof rand === 'function' ? rand : null);
+        } catch { }
+        try { syncUserRegionAfterCrossRegionMove(engine, state, typeof rand === 'function' ? rand : null); } catch { }
+        return { icOut, cpOffer };
       };
       // Step day-by-day on 'next' in Player Career (and when advancing across open transfer windows)
-      // so weekly creator/morale ticks & intercontinental transfer offers roll on every day of the window
+      // so weekly creator/morale ticks, Career Path offers & intercontinental offers roll on every day
       // instead of getting skipped in a single multi-week jump!
       if (mode === 'next' && pcMode) {
         let lastRes = { stopped: 'day' };
         for (let i = 0; i < 200; i++) {
           const prevDate = state && state.currentDate;
           lastRes = origAdvance.call(this, state, rand, 'day', ...rest);
-          const icOut = runPostDay();
+          const { icOut, cpOffer } = runPostDay();
           if (lastRes && lastRes.stopped !== 'day') return lastRes;
+          if (cpOffer) return { stopped: 'day', careerPathOffer: cpOffer };
           if (icOut && icOut.userOffer) return { stopped: 'day', intercontinentalOffer: icOut.userOffer };
           if (!state || state.currentDate === prevDate) break;
         }
@@ -2758,6 +3583,16 @@ function wrapPlayerEngine(engine) {
     };
   }
 
+  for (const fnName of ['answerCareerOffer', 'processCareerBids', 'startNextSeason']) {
+    const orig = engine[fnName];
+    if (typeof orig !== 'function') continue;
+    engine[fnName] = function pcCrossRegionSyncWrap(state, ...rest) {
+      const res = orig.apply(this, arguments);
+      try { syncUserRegionAfterCrossRegionMove(engine, state); } catch { }
+      return res;
+    };
+  }
+
   for (const fnName of ['simulateFixture', 'simulateNextGame']) {
     const orig = engine[fnName];
     if (typeof orig !== 'function') continue;
@@ -2834,6 +3669,8 @@ module.exports = {
   chemMatchDelta,
   describeChemPerks,
   getTeammateChemForCar,
+  computeCareerPathBaseTargets,
+  syncCareerPathProgress,
   applyWeeklyPassiveTick,
   maybeQueuePressConference,
   activeTournamentLock,
@@ -2843,6 +3680,7 @@ module.exports = {
   renderSideScoreBugHtml,
   injectSideMatchesIntoSnapshot,
   processIntercontinentalTransfers,
+  syncUserRegionAfterCrossRegionMove,
   handlePlayerCommand,
   buildPlayerPlusSnapshot,
   wrapPlayerEngine,

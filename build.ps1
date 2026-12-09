@@ -33,7 +33,7 @@ if ($vsDev -and (Test-Path (Join-Path $BakkesSdk 'lib\pluginsdk.lib'))) {
 
 # 2. Validate JS & run unit tests
 Write-Host '[2/3] Validating JS & running self-checks...'
-foreach ($f in @('launcher.js','inproc.js','ui.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js','player-engine.js','player-ui.js','addon-it.js')) {
+foreach ($f in @('launcher.js','inproc.js','ui.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js','player-engine.js','player-ui.js','top32-data.js','world-expansion.js','world-ui.js','ewc-engine.js','ewc-ui.js','broadcast-engine.js','addon-it.js')) {
   node --check (Join-Path $src $f)
   if ($LASTEXITCODE -ne 0) { throw "Syntax error in $f" }
 }
@@ -43,6 +43,8 @@ node (Join-Path $src 'test_staff.js')
 if ($LASTEXITCODE -ne 0) { throw 'test_staff.js failed' }
 node (Join-Path $src 'test_player_career.js')
 if ($LASTEXITCODE -ne 0) { throw 'test_player_career.js failed' }
+node (Join-Path $src 'test_world.js')
+if ($LASTEXITCODE -ne 0) { throw 'test_world.js failed' }
 
 # 3. Compile standalone RL Career Hub - Career+.exe
 Write-Host '[3/3] Building standalone executable...'
@@ -50,12 +52,12 @@ $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 
 $resArgs = @()
-foreach ($f in @('inproc.js','ui.js','launcher.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js','player-engine.js','player-ui.js','addon-it.js','lang-it.json','chem_relay.py')) {
+foreach ($f in @('inproc.js','ui.js','launcher.js','staff-engine.js','staff-ui.js','y-engine.js','y-ui.js','crowd-engine.js','crowd-ui.js','player-engine.js','player-ui.js','top32-data.js','world-expansion.js','world-ui.js','ewc-engine.js','ewc-ui.js','broadcast-engine.js','addon-it.js','lang-it.json','chem_relay.py')) {
   $resArgs += "/resource:$(Join-Path $src $f),$f"
 }
 $resArgs += "/resource:$dllOut,rlcareerplus.dll"
 $resArgs += "/resource:$crowdDllOut,rlcareer_crowd.dll"
-foreach ($f in @('bg_vitality.jpg','bg_falcons.jpg','bg_kc.jpg','bg_cars.jpg','crowd_pop_goal.mp3','crowd_pop_save.mp3')) {
+foreach ($f in @('bg_vitality.jpg','bg_falcons.jpg','bg_kc.jpg','bg_cars.jpg','crowd_pop_goal.mp3','crowd_pop_save.mp3','victory_match.mp3','victory_major.mp3','logo_big.png','logo_pcs_stride.png','logo_phoenix_esports.png','logo_team_heretics.png','logo_ogc_fc.png','logo_frites.png','logo_nokar_esport.png','logo_novo_esports.png','logo_exodreams.png','logo_atypical.png','logo_dignitas_acad.png','badge_fifae.png','badge_enc.png','badge_ewc.png','cp_player_photos.json')) {
   $resArgs += "/resource:$(Join-Path $assets $f),$f"
 }
 if (Test-Path (Join-Path $root 'intro.webm')) {

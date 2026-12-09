@@ -1,6 +1,23 @@
 # RL Career+ (Community Add-on for RL Career Hub)
 
-**RL Career+** is a standalone, non-destructive community add-on for **RL Career Hub (`0.2.0-beta.35/36`)**, supporting **both Manager Career and Player Career**. It launches alongside your existing install in-memory without modifying `RL Career Hub.exe`, `app.asar`, or breaking your existing saves.
+**RL Career+** is a standalone, non-destructive community add-on for **RL Career Hub (`0.2.0-beta.36–beta.38`)**, supporting **both Manager Career and Player Career** (plus full compatibility with **Kick Off**, **Kickoff Strats**, and **Pro Presets**). It launches alongside your existing install in-memory without modifying `RL Career Hub.exe`, `app.asar`, or breaking your existing saves.
+
+## What's New in v1.3.0
+
+### 1. RLCS 2026/2027 Animated Broadcast HUD & Post-Game Leaderboard (`rlcareerplus.dll`)
+- **144/240 FPS In-Game RLCS Broadcast Top Bar:** Expanding full-club-name wings on kickoff/goals/OT, animated **GOAL!** stinger with light sheen, pulsing crimson **OVERTIME** bar, geometric slashed-zero RLCS digits, live Blue/Orange `(||)` timeout indicators, and series pips — while keeping vanilla's **Tactics** and **Beta.38 Kickoff Strats** overlays intact.
+- **Unified Post-Game Broadcast Leaderboard:** Every game (including the final game of a series — no winning-car podium scene) transitions straight into the RLCS 6-player vertical stats board with animated Blue-vs-Orange tug-of-war bars, Rocket League 3-pointed MVP Crown, and Enemy AI 60s Tactical Timeouts (`F8` to skip).
+- **RLCS Victory Music:** Plays authentic match/major victory tracks between games and after tournament wins.
+
+### 2. World Expansion Pack + Esports World Cup (Riyadh) + 24 Curated European National Squads
+- **Top 32 Regional Open Qualifiers:** Added **+64 real RLCS 2027 Kick-Off clubs** across **EU, NA, SAM & MENA** (32 clubs/region with Top 8 Direct + #9–#32 Play-In) plus **+52 young prodigy free agents** and **Liquipedia club logos & pro headshots**.
+- **Esports World Cup (EWC · Riyadh · Aug 14–17):** Full 16-club global invitational (GSL Double-Elim Groups + Bo7 Playoffs + $1,000,000 prize pool + EWC Champion title + LAN crowd).
+- **FIFAe / ENC World Cup Overhaul:** Switchable **FIFAe World Cup** / **Esports Nations Cup (ENC)** crests, **59+ eligible nations**, and **24 curated European national team squads** with exact 3-man starting lineups + official subs.
+
+### 3. Beta.37 / Beta.38 Compatibility & Critical Bug Fixes
+- **Fixed Match-Load Freeze (Game Loading Freeze):** Eliminated heavy game-thread `GObjects` scans & `UpdatePRIData` spam in `rlcareerplus.dll` (now uses `VirtualQuery` + single-pass integer `FName` lookup) and reused offscreen Electron capture windows during sprite export.
+- **Fixed Black & Grey Team Colors:** Automatically detects and restores broken/carried-over black or grey team colors in offline career matches back to clean Blue vs Orange via `TeamWrapper::SetDefaultColors()`.
+- **Full Beta.37 / Beta.38 Support:** Preserves **Kickoff Strats** (`kickoff-*.png`), isolates **Kick Off** quick-matches from career systems, adds Dark Esports styling for the new 3-tile menu, Kick Off lobby, Kickoff Strat training tabs & callout replies, fixes `rlbot_match.json` Chemistry Relay path handling, and updates **Italiano (`it-IT`)** to **5,815** strings.
 
 ## What's New in v1.2.1
 

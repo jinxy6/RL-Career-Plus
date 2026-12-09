@@ -7,6 +7,9 @@ const staff = require('./staff-engine');
 const yOverhaul = require('./y-engine');
 const crowd = require('./crowd-engine');
 const playerPlus = require('./player-engine');
+const worldExp = require('./world-expansion');
+const ewcEngine = require('./ewc-engine');
+const broadcastEngine = require('./broadcast-engine');
 
 const DEFAULT_CFG = {
   autoTrain: true,
@@ -14,6 +17,8 @@ const DEFAULT_CFG = {
   skipCapped: true,
   fixTitles: true,
   intercontinental: true,
+  rlcsBroadcastHud: true,
+  rlcsPostGame: true,
 };
 
 function clamp(v, lo, hi) {
@@ -242,8 +247,19 @@ function applyModCommand(engine, state, cmd) {
     if (typeof cmd.autoTrain === 'boolean') cfg.autoTrain = cmd.autoTrain;
     if (typeof cmd.autoFill === 'boolean') cfg.autoFill = cmd.autoFill;
     if (typeof cmd.skipCapped === 'boolean') cfg.skipCapped = cmd.skipCapped;
-    if (typeof cmd.fixTitles === 'boolean') cfg.fixTitles = cmd.fixTitles;
+    if (typeof cmd.fixTitles === 'boolean') {
+      cfg.fixTitles = cmd.fixTitles;
+      syncFixTitlesFlag(cfg.fixTitles);
+    }
     if (typeof cmd.intercontinental === 'boolean') cfg.intercontinental = cmd.intercontinental;
+    if (typeof cmd.rlcsBroadcastHud === 'boolean') {
+      cfg.rlcsBroadcastHud = cmd.rlcsBroadcastHud;
+      broadcastEngine.syncBroadcastConfigFlag(cfg.rlcsBroadcastHud !== false, cfg.rlcsPostGame !== false);
+    }
+    if (typeof cmd.rlcsPostGame === 'boolean') {
+      cfg.rlcsPostGame = cmd.rlcsPostGame;
+      broadcastEngine.syncBroadcastConfigFlag(cfg.rlcsBroadcastHud !== false, cfg.rlcsPostGame !== false);
+    }
     return { ok: true };
   }
   if (cmd.op === 'budget') {
@@ -472,9 +488,12 @@ let liveState = null;
 let cachedRealTitleTexts = null;
 
 function loadRealTitleTexts(extraDirs) {
-  if (cachedRealTitleTexts) return cachedRealTitleTexts;
+  if (cachedRealTitleTexts && Object.keys(cachedRealTitleTexts).length > 0) return cachedRealTitleTexts;
   const map = {};
-  const dirs = Array.isArray(extraDirs) ? extraDirs : [];
+  const dirs = Array.isArray(extraDirs) ? extraDirs.slice() : [];
+  if (typeof appRootDirCache === 'string' && appRootDirCache) {
+    dirs.push(path.join(appRootDirCache, 'data'));
+  }
   for (const k of Object.keys(Module._cache)) {
     if (/engine[\\/](?:league|titles)\.js$/.test(k)) {
       dirs.push(path.join(path.dirname(k), '..', 'data'));
@@ -493,16 +512,26 @@ function loadRealTitleTexts(extraDirs) {
       }
     } catch { }
   }
-  cachedRealTitleTexts = map;
+  if (Object.keys(map).length > 0) cachedRealTitleTexts = map;
   return map;
 }
 
-// Guaranteed-glowing RL TitleIds shipped in every modern Rocket League client (fixes black 2025/2026 titles & missing elder titles!)
+function syncFixTitlesFlag(enabled) {
+  try {
+    const bm = path.join(process.env.APPDATA || '', 'bakkesmod', 'bakkesmod');
+    if (!fs.existsSync(bm)) return;
+    const flagFile = path.join(bm, 'data', 'rlcareermode', 'cp_fix_titles.txt');
+    fs.mkdirSync(path.dirname(flagFile), { recursive: true });
+    fs.writeFileSync(flagFile, enabled === false ? '0\n' : '1\n', 'utf8');
+  } catch { }
+}
+
+// Guaranteed-glowing RL TitleIds shipped in every modern Rocket League client (paired with rlcareerplus.dll direct GFx TitleColor/TitleGlowColor injection!)
 function safeGlowingTitleId(titleId, text) {
   const id = String(titleId || '');
   const lowId = id.toLowerCase();
   const lowTxt = String(text || '').toLowerCase();
-  if (lowId.includes('eslmonthly') || lowTxt.includes('world cup') || lowTxt.includes('fifae')) {
+  if (lowId.includes('eslmonthly') || lowTxt.includes('world cup') || lowTxt.includes('fifae') || lowTxt.includes('ewc')) {
     return 'ESLMonthlyChampion';
   }
   // Champion / World Champion / Major Champion / 1v1 / 2v2 Champion -> guaranteed RLCS Blue Champion glow
@@ -522,6 +551,7 @@ function sanitizeMatchTitleLines(lines, state, extraDirs) {
   if (!Array.isArray(lines)) return [];
   const cfg = state ? (state.careerPlus || state.jnyMod || DEFAULT_CFG) : DEFAULT_CFG;
   const useSafeGlow = cfg.fixTitles !== false;
+  syncFixTitlesFlag(useSafeGlow);
   const textMap = loadRealTitleTexts(extraDirs);
   return lines.map((line) => {
     if (typeof line !== 'string' || !line.includes('\t')) return line;
@@ -538,7 +568,7 @@ function sanitizeMatchTitleLines(lines, state, extraDirs) {
 }
 
 function rememberState(st) {
-  if (st && typeof st === 'object' && Array.isArray(st.players) && (st.userTeamId != null || st.userPlayerId != null) && st.locker !== null) {
+  if (st && typeof st === 'object' && !st.kickoff && Array.isArray(st.players) && (st.userTeamId != null || st.userPlayerId != null) && st.locker !== null) {
     liveState = st;
   }
 }
@@ -693,7 +723,21 @@ function syncCareerNamePlugin(name, log) {
     const nameFile = path.join(bm, 'data', 'rlcareermode', 'career_name.txt');
     fs.mkdirSync(path.dirname(nameFile), { recursive: true });
     fs.writeFileSync(nameFile, (name || '') + '\n', 'utf8');
-    return !!name;
+    // Auto-register rlcareerplus in BakkesMod cfg/plugins.cfg so title colors & priority boost load even in Manager Career
+    const cfgPath = path.join(bm, 'cfg', 'plugins.cfg');
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const cfgTxt = fs.readFileSync(cfgPath, 'utf8');
+        if (!/plugin\s+load\s+rlcareerplus\b/i.test(cfgTxt)) {
+          const nl = cfgTxt.endsWith('\n') ? '' : '\n';
+          fs.appendFileSync(cfgPath, `${nl}plugin load rlcareerplus\n`, 'utf8');
+          if (log) log('added plugin load rlcareerplus to BakkesMod plugins.cfg');
+        }
+      }
+    } catch (e) {
+      if (log) log('plugins.cfg rlcareerplus update skipped: ' + e.message);
+    }
+    return fs.existsSync(dstDll);
   } catch (e) {
     if (log) log('syncCareerNamePlugin err: ' + e.message);
     return false;
@@ -702,7 +746,15 @@ function syncCareerNamePlugin(name, log) {
 
 function patchSnapshot(engine, res, log) {
   if (!res || typeof res !== 'object' || !res.career) return res;
-  const st = (liveState && liveState.userPlayerId === res.career.userPlayerId && liveState.mode === res.career.mode)
+  // Beta.38 Kick Off mode creates a transient state with state.kickoff truthy:
+  // never mutate or inject career systems (Staff, EWC, Top 32, Pro Life, Y) onto a Kick Off quick-match!
+  if (res.career.kickoff) {
+    res.cpStaff = null;
+    res.cpPlayer = null;
+    res.cpEwc = null;
+    return res;
+  }
+  const st = (liveState && !liveState.kickoff && liveState.userPlayerId === res.career.userPlayerId && liveState.mode === res.career.mode)
     ? liveState
     : res.career;
   if (!st || !Array.isArray(st.players)) return res;
@@ -745,6 +797,19 @@ function patchSnapshot(engine, res, log) {
     res.cpCrowd = crowd.buildCrowdSnapshot(engine, st);
     res.cpPlayer = isPC ? playerPlus.buildPlayerPlusSnapshot(engine, st) : null;
     if (isPC) playerPlus.injectSideMatchesIntoSnapshot(st, res);
+    try { playerPlus.syncUserRegionAfterCrossRegionMove(engine, st); } catch { }
+    worldExp.ensureAllWorldFeatures(engine, st);
+    worldExp.injectPlayerPhotosIntoSnapshot(st, res, appRootDirCache);
+    res.cpEwc = ewcEngine.buildEwcSnapshot(engine, st);
+    const activeQuals = (st.events || [])
+      .filter((e) => e && e.cpQualifier)
+      .map((e) => ({ eventId: e.id, eventName: e.name, stage: e.stage, ...e.cpQualifier }));
+    res.cpWorld = {
+      top32Regions: worldExp.TOP32_REGIONS,
+      clubCount: (st.teams || []).filter((t) => t && !t.national).length,
+      playerCount: (st.players || []).filter((p) => p && !p.retired).length,
+      qualifiers: activeQuals,
+    };
   } catch (e) {
     if (log) log('patchSnapshot err: ' + e.message);
   }
@@ -762,9 +827,15 @@ function installTitleHook(engine, log) {
   let titleCacheKey = '';
   let titleCacheVal = null;
   const patchSnap = (res) => {
-    if (!res || typeof res !== 'object' || !res.career) return res;
+    if (!res || typeof res !== 'object') return res;
+    try {
+      if (Array.isArray(res.realTeams)) worldExp.augmentSnapshotRealTeams(res);
+    } catch (e) {
+      log('augmentSnapshotRealTeams err: ' + e.message);
+    }
+    if (!res.career || res.career.kickoff) return res;
     if (!liveState && Array.isArray(res.career.players) && (res.career.userTeamId != null || res.career.userPlayerId != null)) liveState = res.career;
-    const st = (liveState && liveState.userPlayerId === res.career.userPlayerId && liveState.mode === res.career.mode) ? liveState : res.career;
+    const st = (liveState && !liveState.kickoff && liveState.userPlayerId === res.career.userPlayerId && liveState.mode === res.career.mode) ? liveState : res.career;
     if (!st || !Array.isArray(st.players)) return res;
     try {
       const me = st.userPlayerId != null && typeof engine.playerById === 'function'
@@ -808,7 +879,7 @@ function installTitleHook(engine, log) {
       }
       // In Player Career mode, vanilla main.js blocks ipc 'place-bet' with managerOnly() BEFORE calling engine.placeBet().
       // Bypass ONLY that first managerOnly check for our cp:/yo:/cr:/pc: mod commands so Title Chooser, Y Overhaul, Crowd Pops, Pro Life & Player Editor work in Player Career!
-      if (ch === 'place-bet' && args[0] && typeof args[0].kind === 'string' && /^(?:cp|yo|cr|pc):/.test(args[0].kind)) {
+      if (ch === 'place-bet' && args[0] && typeof args[0].kind === 'string' && /^(?:cp|yo|cr|pc|ewc):/.test(args[0].kind)) {
         const origIsPC = engine.isPlayerCareer;
         if (typeof origIsPC === 'function') {
           let bypassed = false;
@@ -842,7 +913,7 @@ function installTitleHook(engine, log) {
     ipcMain.handle = (ch, fn) => origHandle(ch, wrapHandler(ch, fn));
   }
 
-  // Deploy & load rlcareerplus.dll so local player's in-game PRI name matches career player name
+  // Deploy & load rlcareerplus.dll (title color/glow engine + local career name sync) & rlcareer_crowd.dll on every match arm (Manager + Player Career!)
   const rconMod = findCachedModule(/setup[\\/]rcon\.js$/);
   if (rconMod && typeof rconMod.send === 'function' && !rconMod.__cpNameWrap) {
     rconMod.__cpNameWrap = true;
@@ -850,21 +921,25 @@ function installTitleHook(engine, log) {
     rconMod.send = async function cpRconSend(cmds, opts) {
       const arr = Array.isArray(cmds) ? cmds : [];
       const isArm = arr.some((c) => typeof c === 'string' && c.startsWith('rlcareer_arm'));
-      if (isArm && liveState && liveState.userPlayerId != null && typeof engine.playerById === 'function') {
-        const me = engine.playerById(liveState, liveState.userPlayerId);
+      if (isArm) {
+        const me = (liveState && liveState.userPlayerId != null && typeof engine.playerById === 'function')
+          ? engine.playerById(liveState, liveState.userPlayerId)
+          : null;
         const safeName = me && me.name ? String(me.name).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 32) : '';
+        const cfg = liveState ? getCfg(liveState) : DEFAULT_CFG;
+        syncFixTitlesFlag(cfg.fixTitles !== false);
         const extraLoads = [];
-        if (safeName && syncCareerNamePlugin(safeName, log)) extraLoads.push('plugin load rlcareerplus');
+        if (syncCareerNamePlugin(safeName, log)) extraLoads.push('plugin load rlcareerplus');
         if (crowd.installBakkesCrowdPlugin(log).installed) extraLoads.push('plugin load rlcareer_crowd');
         if (extraLoads.length) {
           const out = await origSend(arr.concat(extraLoads), opts);
-          log('loaded BakkesMod plugins on arm -> ' + extraLoads.join(', ') + (safeName ? ' (' + safeName + ')' : ''));
+          log('loaded BakkesMod plugins on arm -> ' + extraLoads.join(', ') + (safeName ? ' (' + safeName + ')' : ' (Manager)'));
           return out;
         }
       }
       return origSend(cmds, opts);
     };
-    log('wrapped RCON for rlcareerplus name plugin');
+    log('wrapped RCON for rlcareerplus title-color & name plugin');
   }
 }
 
@@ -992,24 +1067,31 @@ function installUiHook(log) {
   }) + ';';
   const readOpt = (fname) => {
     const p = path.join(__dirname, fname);
-    return fs.existsSync(p) ? '\n' + fs.readFileSync(p, 'utf8') : '';
+    if (!fs.existsSync(p)) return '';
+    return `\n;try{\n${fs.readFileSync(p, 'utf8')}\n}catch(__cpErr){console.error('[Career+ UI ${fname}]',__cpErr);}\n`;
   };
+  const worldAssetsScript = 'try{window.__cpWorldAssets=' + JSON.stringify(worldExp.buildRendererAssetsPayload(readLocalPrefs())) + ';}catch(__e){}\n';
   const uiSrc = buildItalianRendererBootstrap()
-    + bgsScript
-    + fs.readFileSync(path.join(__dirname, 'ui.js'), 'utf8')
+    + bgsScript + '\n'
+    + worldAssetsScript
+    + readOpt('ui.js')
     + readOpt('staff-ui.js')
     + readOpt('y-ui.js')
     + readOpt('crowd-ui.js')
     + readOpt('player-ui.js')
+    + readOpt('world-ui.js')
+    + readOpt('ewc-ui.js')
     + readOpt('addon-it.js');
   const injectedUrls = new WeakMap();
-  const inject = (wc) => {
+  const isMainHubUrl = (url) => /renderer[\\/]index\.html/i.test(String(url || ''));
+  const inject = (wc, forceRetry) => {
     try {
+      if (!wc || wc.isDestroyed()) return;
       const url = wc.getURL();
-      if (!/renderer[\\/]index\.html/.test(url)) return;
-      if (injectedUrls.get(wc) === url) return;
+      if (!isMainHubUrl(url)) return;
+      if (!forceRetry && injectedUrls.get(wc) === url) return;
       injectedUrls.set(wc, url);
-      wc.executeJavaScript(uiSrc + '; (window.__careerPlusUI ? "ui-ok" : "ui-false") + "+" + (window.__staffReworkUI ? "sr-ok" : "sr-no") + "+" + (window.__yOverhaulUI ? "yo-ok" : "yo-no") + "+" + (window.__crowdPopUI ? "cr-ok" : "cr-no") + "+" + (window.__cpPlayerLifeUI ? "pl-ok" : "pl-no");')
+      wc.executeJavaScript(uiSrc + '; (window.__careerPlusUI ? "ui-ok" : "ui-false") + "+" + (window.__staffReworkUI ? "sr-ok" : "sr-no") + "+" + (window.__yOverhaulUI ? "yo-ok" : "yo-no") + "+" + (window.__crowdPopUI ? "cr-ok" : "cr-no") + "+" + (window.__cpPlayerLifeUI ? "pl-ok" : "pl-no") + "+" + (window.__cpWorldUI ? "we-ok" : "we-no") + "+" + (window.__cpEwcUI ? "ewc-ok" : "ewc-no");')
         .then((r) => log('ui inject ' + url + ' -> ' + r))
         .catch((e) => { injectedUrls.delete(wc); log('ui inject failed: ' + e.message); });
     } catch (e) {
@@ -1018,8 +1100,87 @@ function installUiHook(log) {
   };
   let introLaunched = false;
   let activeIntroWin = null;
+  const forceRepaintWindow = (win) => {
+    try {
+      if (!win || win.isDestroyed()) return;
+      if (win.webContents && !win.webContents.isDestroyed()) {
+        if (typeof win.webContents.invalidate === 'function') win.webContents.invalidate();
+      }
+    } catch { }
+  };
+  const scheduleBlankScreenWatchdog = (win) => {
+    if (!win || win.__cpBlankWatch || win.isDestroyed()) return;
+    win.__cpBlankWatch = true;
+    let reloads = 0;
+    const probe = (attempt) => {
+      if (!win || win.isDestroyed()) return;
+      // Wait if the intro video is still actively covering the main window
+      if (activeIntroWin && !activeIntroWin.isDestroyed()) {
+        setTimeout(() => probe(attempt), 2000);
+        return;
+      }
+      const wc = win.webContents;
+      if (!wc || wc.isDestroyed()) return;
+      const url = wc.getURL();
+      if (!isMainHubUrl(url)) {
+        if (attempt < 4) setTimeout(() => probe(attempt + 1), 2500);
+        return;
+      }
+      let settled = false;
+      const hangTimer = setTimeout(() => {
+        if (settled || !win || win.isDestroyed() || !wc || wc.isDestroyed()) return;
+        settled = true;
+        log('watchdog: renderer eval timed out (attempt ' + attempt + ') url=' + url);
+        if (reloads < 2) {
+          reloads++;
+          injectedUrls.delete(wc);
+          try { wc.reloadIgnoringCache(); } catch { }
+          setTimeout(() => probe(attempt + 1), 5000);
+        }
+      }, 4500);
+      wc.executeJavaScript('(() => { const a = document.getElementById("app"); return { rs: document.readyState, appLen: a ? a.innerHTML.length : -1, hasS: typeof S !== "undefined" && !!S, cpUI: !!window.__careerPlusUI, bg: document.body ? getComputedStyle(document.body).backgroundColor : "" }; })()')
+        .then((st) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hangTimer);
+          if (!st || st.appLen <= 0) {
+            log('watchdog: blank #app detected (attempt ' + attempt + ') ' + JSON.stringify(st));
+            if (attempt === 1) {
+              wc.executeJavaScript('(() => { try { if (typeof refresh === "function") refresh(); else if (typeof render === "function") render(); } catch(e) {} })()').catch(() => { });
+              forceRepaintWindow(win);
+              setTimeout(() => probe(2), 4500);
+            } else if (reloads < 2) {
+              reloads++;
+              log('watchdog: reloading blank main window (reload #' + reloads + ')');
+              injectedUrls.delete(wc);
+              try { wc.reloadIgnoringCache(); } catch { }
+              setTimeout(() => probe(attempt + 1), 5000);
+            }
+            return;
+          }
+          if (!st.cpUI) {
+            log('watchdog: UI missing on rendered page, re-injecting');
+            inject(wc, true);
+          }
+          forceRepaintWindow(win);
+        })
+        .catch((e) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hangTimer);
+          log('watchdog eval err: ' + e.message);
+          if (reloads < 2) {
+            reloads++;
+            injectedUrls.delete(wc);
+            try { wc.reloadIgnoringCache(); } catch { }
+            setTimeout(() => probe(attempt + 1), 5000);
+          }
+        });
+    };
+    setTimeout(() => probe(1), 5500);
+  };
   const launchIntro = (mainWin, force) => {
-    if ((!force && introLaunched) || !mainWin || mainWin.__cpIntro) return;
+    if ((!force && introLaunched) || !mainWin || mainWin.__cpIntro || mainWin.isDestroyed()) return;
     if (activeIntroWin && !activeIntroWin.isDestroyed()) return;
     const vid = path.join(__dirname, 'intro.webm');
     if (!fs.existsSync(vid) || (!force && readLocalPrefs().playIntro === false)) return;
@@ -1029,6 +1190,7 @@ function installUiHook(log) {
       fs.writeFileSync(introHtml, INTRO_HTML, 'utf8');
       let introDone = false;
       let closing = false;
+      let introOpened = false;
       let wantShow = mainWin.isVisible();
       const origShow = force ? null : mainWin.show.bind(mainWin);
       const origFocus = force ? null : mainWin.focus.bind(mainWin);
@@ -1041,13 +1203,14 @@ function installUiHook(log) {
       const fsMode = !wantWindowed || (typeof mainWin.isFullScreen === 'function' && mainWin.isFullScreen());
       const disp = screen && screen.getPrimaryDisplay ? screen.getPrimaryDisplay() : { bounds: { x: 0, y: 0, width: 1280, height: 720 } };
       const b = mainWin.getBounds();
+      // Never use kiosk:true or setOpacity() or mainWin.showInactive() while fullscreen:
+      // Windows DWM + Chromium DirectComposition can deadlock mainWin on solid #141922!
       const introWin = new BrowserWindow({
         x: fsMode ? disp.bounds.x : b.x,
         y: fsMode ? disp.bounds.y : b.y,
         width: fsMode ? disp.bounds.width : (b.width || 1280),
         height: fsMode ? disp.bounds.height : (b.height || 720),
         fullscreen: fsMode,
-        kiosk: fsMode,
         frame: false,
         autoHideMenuBar: true,
         skipTaskbar: true,
@@ -1058,88 +1221,96 @@ function installUiHook(log) {
       });
       introWin.__cpIntro = true;
       activeIntroWin = introWin;
+      let startGuard = null;
+      let maxGuard = null;
       const destroyIntro = () => {
         if (introDone) return;
         introDone = true;
         activeIntroWin = null;
-        if (!force && origShow && origFocus) {
+        if (startGuard) { clearTimeout(startGuard); startGuard = null; }
+        if (maxGuard) { clearTimeout(maxGuard); maxGuard = null; }
+        if (!force && origShow && origFocus && !mainWin.isDestroyed()) {
           mainWin.show = origShow;
           mainWin.focus = origFocus;
         }
         log('intro closed');
-        if (!mainWin.isDestroyed() && (wantShow || !mainWin.isVisible())) {
-          if (origShow) origShow(); else mainWin.show();
-          if (origFocus) origFocus(); else mainWin.focus();
-        }
+        // Destroy introWin FIRST before revealing mainWin so Windows DWM never fights two fullscreen HWNDs
         try {
           if (!introWin.isDestroyed()) {
-            introWin.setKiosk(false);
             introWin.setAlwaysOnTop(false);
+            introWin.hide();
             introWin.destroy();
           }
         } catch { }
+        if (!mainWin.isDestroyed()) {
+          if (wantShow || !mainWin.isVisible()) {
+            try { if (origShow) origShow(); else mainWin.show(); } catch { }
+          }
+          try { if (origFocus) origFocus(); else mainWin.focus(); } catch { }
+          forceRepaintWindow(mainWin);
+          setTimeout(() => forceRepaintWindow(mainWin), 250);
+          scheduleBlankScreenWatchdog(mainWin);
+        }
       };
       const smoothHandoff = () => {
         if (closing || introDone) return;
         closing = true;
         if (!mainWin.isDestroyed()) {
           mainWin.webContents.executeJavaScript('window.__cpEnterHome && window.__cpEnterHome()').catch(() => { });
-          if (wantShow || !mainWin.isVisible()) {
-            if (origShow) origShow(); else mainWin.show();
-          }
-          if (origFocus) origFocus(); else mainWin.focus();
         }
-        // Crisp single-step fade so Windows DWM doesn't stall on multi-step kiosk opacity
-        try { if (!introWin.isDestroyed()) introWin.setOpacity(0.15); } catch { }
-        setTimeout(destroyIntro, 95);
+        destroyIntro();
       };
-      const guard = setTimeout(destroyIntro, 79000);
+      maxGuard = setTimeout(destroyIntro, 79000);
+      // Startup stall guard: if intro window hangs without ready-to-show, abort intro and reveal mainWin cleanly
+      startGuard = setTimeout(() => {
+        if (!introDone && !introOpened) {
+          log('intro startup stalled (>8s without ready-to-show) -> aborting intro');
+          destroyIntro();
+        }
+      }, 8000);
       introWin.on('page-title-updated', (e, title) => {
         if (title === '__CP_INTRO_DONE__') {
           e.preventDefault();
-          clearTimeout(guard);
           smoothHandoff();
         }
       });
-      introWin.once('close', () => { try { introWin.setKiosk(false); introWin.setAlwaysOnTop(false); } catch { } });
-      introWin.once('closed', () => { clearTimeout(guard); destroyIntro(); });
+      introWin.webContents.on('did-fail-load', (_e, code, desc) => {
+        log('intro did-fail-load: ' + code + ' ' + desc);
+        destroyIntro();
+      });
+      introWin.webContents.on('render-process-gone', (_e, details) => {
+        log('intro render-process-gone: ' + JSON.stringify(details));
+        destroyIntro();
+      });
+      introWin.once('close', () => { try { introWin.setAlwaysOnTop(false); } catch { } });
+      introWin.once('closed', () => destroyIntro());
       introWin.once('ready-to-show', () => {
+        introOpened = true;
+        if (startGuard) { clearTimeout(startGuard); startGuard = null; }
         if (!introDone && !introWin.isDestroyed()) {
           if (fsMode) {
             try {
               introWin.setAlwaysOnTop(true, 'screen-saver');
               introWin.setFullScreen(true);
-              introWin.setKiosk(true);
             } catch { }
           }
           introWin.show();
           introWin.moveTop();
           introWin.focus();
-          if (fsMode) {
-            setTimeout(() => {
-              if (!introDone && !introWin.isDestroyed()) {
-                try { introWin.setAlwaysOnTop(true, 'screen-saver'); introWin.setFullScreen(true); introWin.moveTop(); introWin.focus(); } catch { }
-              }
-            }, 80);
-          }
-          log('intro opened fs=' + introWin.isFullScreen() + ' kiosk=' + introWin.isKiosk());
-          // Pre-warm mainWin silently underneath the fullscreen intro so Electron paints its first frame BEFORE the intro finishes (eliminates the purple delay screen!)
-          setTimeout(() => {
-            if (!introDone && !mainWin.isDestroyed() && !mainWin.isVisible()) {
-              try {
-                if (typeof mainWin.showInactive === 'function') mainWin.showInactive();
-                else if (origShow) origShow();
-                if (!introWin.isDestroyed()) { introWin.moveTop(); introWin.focus(); }
-              } catch { }
-            }
-          }, 450);
+          log('intro opened fs=' + introWin.isFullScreen());
           setTimeout(() => {
             if (!introDone && !introWin.isDestroyed()) {
               introWin.webContents.executeJavaScript('(() => { const v = document.getElementById("v"); return v ? { vw: v.videoWidth, vh: v.videoHeight, t: Number(v.currentTime.toFixed(2)), paused: v.paused, rs: v.readyState } : null; })()')
-                .then((st) => log('intro video ' + JSON.stringify(st)))
+                .then((st) => {
+                  log('intro video ' + JSON.stringify(st));
+                  if (!st || (st.t === 0 && st.rs < 2)) {
+                    log('intro video failed to decode -> skipping to hub');
+                    destroyIntro();
+                  }
+                })
                 .catch(() => { });
             }
-          }, 1200);
+          }, 2200);
         }
       });
       introWin.loadFile(introHtml).catch((e) => { log('intro load err: ' + e.message); destroyIntro(); });
@@ -1147,17 +1318,88 @@ function installUiHook(log) {
       log('intro err: ' + e.message);
     }
   };
-  const watch = (win) => {
-    if (!win || win.__cpIntro) return;
-    launchIntro(win, false);
-    inject(win.webContents);
-    win.webContents.on('did-start-navigation', (_e, _u, isInPlace, isMainFrame) => {
-      if (isMainFrame && !isInPlace) injectedUrls.delete(win.webContents);
+  if (app && typeof app.on === 'function' && !app.__cpChildGoneLog) {
+    app.__cpChildGoneLog = true;
+    app.on('child-process-gone', (_e, details) => {
+      log('child-process-gone: ' + JSON.stringify(details));
     });
-    win.webContents.on('did-finish-load', () => inject(win.webContents));
-    win.webContents.on('dom-ready', () => inject(win.webContents));
-    win.webContents.on('console-message', (_e, _lvl, msg) => {
+  }
+  const watch = (win) => {
+    if (!win || win.__cpIntro || win.__cpWatched || win.isDestroyed()) return;
+    const wc = win.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    // Skip offscreen utility renderers (scorebug, curtain, drill-hud)
+    try { if (typeof wc.isOffscreen === 'function' && wc.isOffscreen()) return; } catch { }
+    win.__cpWatched = true;
+    let crashReloads = 0;
+    const isLikelyMainWin = () => {
+      try {
+        const u = wc && !wc.isDestroyed() ? wc.getURL() : '';
+        if (isMainHubUrl(u)) return true;
+        if (u && /gate\.html|drill-/i.test(u)) return false;
+        const t = typeof win.getTitle === 'function' ? String(win.getTitle() || '') : '';
+        if (/beta access/i.test(t)) return false;
+        const sz = typeof win.getSize === 'function' ? win.getSize() : [0, 0];
+        return sz[0] >= 1000 && sz[1] >= 650;
+      } catch { return false; }
+    };
+    const maybeAttachMain = (urlHint) => {
+      if (win.isDestroyed()) return;
+      const u = urlHint || (wc && !wc.isDestroyed() ? wc.getURL() : '');
+      if (u && !isMainHubUrl(u)) return;
+      if (!u && !isLikelyMainWin()) return;
+      launchIntro(win, false);
+      scheduleBlankScreenWatchdog(win);
+    };
+    const curUrl = wc.getURL();
+    if (isMainHubUrl(curUrl) || (!curUrl && isLikelyMainWin())) {
+      maybeAttachMain(curUrl);
+      if (isMainHubUrl(curUrl)) inject(wc);
+    }
+    wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) {
+        injectedUrls.delete(wc);
+        if (isMainHubUrl(url)) maybeAttachMain(url);
+      }
+    });
+    wc.on('did-finish-load', () => {
+      const u = wc.getURL();
+      if (isMainHubUrl(u)) {
+        maybeAttachMain(u);
+        inject(wc);
+      }
+    });
+    wc.on('dom-ready', () => {
+      const u = wc.getURL();
+      if (isMainHubUrl(u)) {
+        maybeAttachMain(u);
+        inject(wc);
+      }
+    });
+    wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+      if (!isMainFrame || code === -3) return;
+      log('main did-fail-load: code=' + code + ' desc=' + desc + ' url=' + url);
+      if (isMainHubUrl(url) && crashReloads < 2) {
+        crashReloads++;
+        injectedUrls.delete(wc);
+        setTimeout(() => { try { if (!wc.isDestroyed()) wc.reloadIgnoringCache(); } catch { } }, 700);
+      }
+    });
+    wc.on('render-process-gone', (_e, details) => {
+      log('main render-process-gone: ' + JSON.stringify(details));
+      if (crashReloads < 2) {
+        crashReloads++;
+        injectedUrls.delete(wc);
+        setTimeout(() => { try { if (!wc.isDestroyed()) wc.reloadIgnoringCache(); } catch { } }, 700);
+      }
+    });
+    wc.on('unresponsive', () => log('main window unresponsive'));
+    wc.on('console-message', (_e, _lvl, msg) => {
       if (msg === '__CP_REPLAY_INTRO__') launchIntro(win, true);
+      if (typeof msg === 'string' && msg.startsWith('__CP_WC_BADGE_MODE__:')) {
+        const mode = msg.slice('__CP_WC_BADGE_MODE__:'.length).trim();
+        if (mode === 'fifae' || mode === 'enc' || mode === 'flag') writeLocalPrefs({ wcBadgeMode: mode });
+      }
     });
   };
   BrowserWindow.getAllWindows().forEach(watch);
@@ -1207,12 +1449,25 @@ function parseBotTomlSettings(tomlPath) {
 }
 
 function applyChemistryRelayToMatchOpts(opts, state, log) {
-  if (!opts || opts.__cpChemWrapped || !opts.spec || !Array.isArray(opts.spec.cars)) return opts;
-  if (!state || state.mode !== 'player' || !state.cpPlayer || !opts.python) return opts;
+  if (!opts || opts.__cpChemWrapped || !opts.spec || !opts.python) return opts;
+  if (!state || state.kickoff || state.mode !== 'player' || !state.cpPlayer) return opts;
   const relayScript = path.join(__dirname, 'chem_relay.py');
   if (!fs.existsSync(relayScript)) return opts;
 
-  const human = opts.spec.cars.find((c) => c && String(c.type || '').toLowerCase() === 'human');
+  // Support both in-memory spec object (unit tests) and JSON file path (vanilla main.js passes rlbot_match.json path!)
+  const specIsFile = typeof opts.spec === 'string';
+  let specObj = opts.spec;
+  if (specIsFile) {
+    try {
+      if (!fs.existsSync(opts.spec)) return opts;
+      specObj = JSON.parse(fs.readFileSync(opts.spec, 'utf8'));
+    } catch {
+      return opts;
+    }
+  }
+  if (!specObj || !Array.isArray(specObj.cars)) return opts;
+
+  const human = specObj.cars.find((c) => c && String(c.type || '').toLowerCase() === 'human');
   if (!human) return opts;
   const humanTeam = Number(human.team || 0);
   const relayDir = path.join(require('os').tmpdir(), 'rlcareerplus_chem');
@@ -1220,7 +1475,7 @@ function applyChemistryRelayToMatchOpts(opts, state, log) {
 
   const slash = (p) => String(p || '').replace(/\\/g, '/');
   let wrappedAny = false;
-  const nextCars = opts.spec.cars.map((car, idx) => {
+  const nextCars = specObj.cars.map((car, idx) => {
     if (!car || String(car.type || 'rlbot').toLowerCase() !== 'rlbot') return car;
     if (Number(car.team || 0) !== humanTeam || !car.botToml || !fs.existsSync(car.botToml)) return car;
     const info = playerPlus.getTeammateChemForCar(state, car);
@@ -1237,7 +1492,15 @@ function applyChemistryRelayToMatchOpts(opts, state, log) {
         chem: info.chem,
         name: car.name || parsed.name || 'Teammate',
       }), 'utf8');
-      const runCmd = `"${slash(opts.python)}" "${slash(relayScript)}" "${slash(specPath)}"`;
+      // RLBotServer runs run_command through `cmd /c`, which strips the first and last quote
+      // when the command STARTS with a quote. A leading "C:/Program Files/.../python.exe"
+      // then breaks at the space ("'C:/Program' is not recognized") and the bot exits with
+      // code 1. Like the vanilla hub, start from root_dir = python's folder and run
+      // `.\python.exe ...` so the command never begins with a quote.
+      const pyAbs = path.isAbsolute(String(opts.python));
+      const relayRoot = pyAbs ? path.dirname(String(opts.python)) : relayDir;
+      const pyCmd = pyAbs ? `.\\${path.basename(String(opts.python))}` : String(opts.python);
+      const runCmd = `${pyCmd} "${slash(relayScript)}" "${slash(specPath)}"`;
       const baseAid = String(parsed.agent_id || `rlcareer/bot-${idx}`).replace(/"/g, '');
       const lines = [
         '#:schema https://rlbot.org/schemas/agent.json',
@@ -1245,7 +1508,7 @@ function applyChemistryRelayToMatchOpts(opts, state, log) {
         '[settings]',
         `name = ${JSON.stringify(parsed.name || car.name || 'Teammate')}`,
         parsed.loadout_file ? `loadout_file = ${JSON.stringify(slash(parsed.loadout_file))}` : null,
-        `root_dir = ${JSON.stringify(slash(relayDir))}`,
+        `root_dir = ${JSON.stringify(slash(relayRoot))}`,
         `run_command = ${JSON.stringify(runCmd)}`,
         `agent_id = ${JSON.stringify(baseAid + '-chem' + info.chem + '-s' + (car.seat ?? idx))}`,
         typeof parsed.hivemind === 'boolean' ? `hivemind = ${parsed.hivemind}` : null,
@@ -1273,7 +1536,18 @@ function applyChemistryRelayToMatchOpts(opts, state, log) {
   });
 
   if (!wrappedAny) return opts;
-  return { ...opts, __cpChemWrapped: true, spec: { ...opts.spec, cars: nextCars } };
+  const nextSpecObj = { ...specObj, cars: nextCars };
+  if (specIsFile) {
+    try {
+      const wrappedSpecFile = path.join(relayDir, 'rlbot_match_chem.json');
+      fs.writeFileSync(wrappedSpecFile, JSON.stringify(nextSpecObj, null, 1), 'utf8');
+      return { ...opts, __cpChemWrapped: true, spec: wrappedSpecFile };
+    } catch (e) {
+      if (log) log('chemistry relay spec write skip: ' + e.message);
+      return opts;
+    }
+  }
+  return { ...opts, __cpChemWrapped: true, spec: nextSpecObj };
 }
 
 function wrapGameLaunch(gl, log) {
@@ -1373,7 +1647,8 @@ function wrapScorebugMod(sbMod, log) {
       const custom = playerPlus.scoreBugSpecForSideMatch(opts.fx, appRootDirCache);
       if (custom) return custom;
     }
-    return origSpecFor.apply(this, arguments);
+    const res = origSpecFor.apply(this, arguments);
+    return ewcEngine.patchEwcScoreBugSpec(worldExp.patchScoreBugSpec(res, opts, readLocalPrefs()), opts);
   };
   if (typeof sbMod.baseHtml === 'function') {
     const origBaseHtml = sbMod.baseHtml;
@@ -1388,6 +1663,21 @@ function wrapScorebugMod(sbMod, log) {
   return true;
 }
 
+function wrapPhotosMod(phMod, log) {
+  if (!phMod || typeof phMod.exportPhotos !== 'function' || phMod.__cpPhotosWrap) return false;
+  phMod.__cpPhotosWrap = true;
+  const origExport = phMod.exportPhotos;
+  phMod.exportPhotos = async function cpExportPhotos(opts) {
+    const res = await origExport.apply(this, arguments);
+    try {
+      if (opts && opts.destDir) worldExp.exportExpandedBotPhotos(opts, log);
+    } catch { }
+    return res;
+  };
+  if (log) log('wrapped setup/photos.js exportPhotos for expanded Liquipedia RL bot PFPs');
+  return true;
+}
+
 function installGameLaunchHook(log) {
   const tryNow = () => {
     let foundGL = false;
@@ -1399,8 +1689,14 @@ function installGameLaunchHook(log) {
       if (/setup[\\/]scorebug\.js$/.test(k)) {
         wrapScorebugMod(Module._cache[k].exports, log);
       }
+      if (/setup[\\/]photos\.js$/.test(k)) {
+        wrapPhotosMod(Module._cache[k].exports, log);
+      }
       if (/renderer[\\/]i18n\.js$/.test(k)) {
         registerItalianOnI18n(Module._cache[k].exports, log);
+      }
+      if (/data[\\/]national-pool\.json$/.test(k)) {
+        worldExp.augmentNationalPoolData(Module._cache[k].exports);
       }
     }
     return foundGL;
@@ -1418,8 +1714,14 @@ function installGameLaunchHook(log) {
       if (out && typeof out === 'object' && typeof out.specFor === 'function' && /scorebug/i.test(String(request || '')) && !out.__cpSideWrap) {
         wrapScorebugMod(out, log);
       }
+      if (out && typeof out === 'object' && typeof out.exportPhotos === 'function' && /photos/i.test(String(request || '')) && !out.__cpPhotosWrap) {
+        wrapPhotosMod(out, log);
+      }
       if (out && typeof out === 'object' && Array.isArray(out.LANGS) && typeof out.setLanguage === 'function' && !out.__cpItRegistered) {
         registerItalianOnI18n(out, log);
+      }
+      if (out && typeof out === 'object' && /national-pool\.json$/i.test(String(request || ''))) {
+        worldExp.augmentNationalPoolData(out);
       }
     } catch { }
     return out;
@@ -1455,9 +1757,32 @@ function attach(opts = {}) {
     yOverhaul.wrapYEngine(engine);
     crowd.wrapCrowdEngine(engine);
     playerPlus.wrapPlayerEngine(engine);
+    ewcEngine.wrapEwcEngine(engine);
+    const residencyMod = findCachedModule(/engine[\\/]residency\.js$/);
+    worldExp.wrapWorldEngine(engine, { residency: residencyMod });
+    const npMod = findCachedModule(/data[\\/]national-pool\.json$/);
+    if (npMod) worldExp.augmentNationalPoolData(npMod);
+    // Export expanded Liquipedia & vanilla pro headshots to BakkesMod RL bot PFP folder on startup too
+    try {
+      const { nativeImage } = require('electron');
+      const bmPhotos = process.env.APPDATA ? path.join(process.env.APPDATA, 'bakkesmod', 'bakkesmod', 'data', 'rlcareermode', 'photos') : '';
+      if (bmPhotos && nativeImage) {
+        worldExp.exportExpandedBotPhotos({ nativeImage, destDir: bmPhotos, srcDir: path.join(appRootDirCache, 'renderer', 'players') }, log);
+      }
+    } catch { }
     // Custom in-game BakkesMod scorebug for playable RL6Mans, Feer 1v1 & 2v2 Showmatches
     const sbMod = findCachedModule(/setup[\\/]scorebug\.js$/);
     if (sbMod) wrapScorebugMod(sbMod, log);
+    // RLCS 2026/2027 Animated Broadcast HUD sprites & Post-Game Broadcast Stats curtain replacer
+    let lastScoreBugSpec = null;
+    broadcastEngine.installBroadcastHooks({
+      Module,
+      getState: () => liveState,
+      getEngine: () => engine,
+      getLastSpec: () => lastScoreBugSpec,
+      setLastSpec: (s) => { lastScoreBugSpec = s; },
+      log,
+    });
     // Register full Italiano (it-IT) localization in main process i18n
     const i18nMod = findCachedModule(/renderer[\\/]i18n\.js$/);
     if (i18nMod) registerItalianOnI18n(i18nMod, log);

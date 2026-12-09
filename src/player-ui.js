@@ -3,8 +3,12 @@
   if (window.__cpPlayerLifeUI) return;
   window.__cpPlayerLifeUI = true;
 
-  let subTab = 'grind'; // 'shop' | 'grind' | 'chem' | 'press' | 'legacy'
+  let subTab = 'grind'; // 'shop' | 'grind' | 'chem' | 'path' | 'press' | 'legacy'
   let shopCat = 'all';
+  let pathRegion = 'ALL';
+  let pathSearch = '';
+  let pathChanging = false;
+  let pathPreviewId = null;
   let feerOppId = '';
   let feerBestOf = 5;
   let show2v2OppId = '';
@@ -812,17 +816,137 @@
       </div>`;
   }
 
+  function renderCareerPath(d) {
+    const cp = d.careerPath || {};
+    const act = cp.active;
+    const clubs = cp.availableClubs || [];
+    const slLabel = (k) => k === 'quick' ? 'Quick (Bo1/Bo3)' : (k === 'authentic' ? 'Authentic (Bo5/Bo7)' : 'Shortened (Bo3/Bo5)');
+    const tierBadge = (t) => t === 'superteam'
+      ? '<span class="plf-pill gold">Superteam</span>'
+      : t === 'contender'
+        ? '<span class="plf-pill" style="color:#d8b4fe;border-color:rgba(192,132,252,.45);background:rgba(168,85,247,.14)">Contender</span>'
+        : '<span class="plf-pill green">Accessible</span>';
+
+    const regions = ['ALL', ...Array.from(new Set(clubs.map((c) => c.region).filter(Boolean))).sort()];
+    const q = String(pathSearch || '').trim().toLowerCase();
+    const filtered = clubs.filter((c) => {
+      if (pathRegion !== 'ALL' && c.region !== pathRegion) return false;
+      if (q && !c.name.toLowerCase().includes(q) && !c.region.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const showPicker = !act || pathChanging;
+    const activeHtml = act ? `
+      <div class="plf-card" style="gap:12px;padding:15px 18px;border-color:${act.completed ? 'rgba(126,231,135,.48)' : 'rgba(56,226,255,.32)'}">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+          <div>
+            <div style="font-size:11px;font-weight:900;color:#38e2ff;letter-spacing:.08em;text-transform:uppercase">🎯 SEASON DREAM CLUB TARGET</div>
+            <div style="font-size:19px;font-weight:900;color:#fff;margin-top:2px">${esc(act.clubName)} <span style="font-size:12px;color:#9bb0c9">(${esc(act.clubRegion)} &middot; ${act.clubAvgOvr} Avg OVR)</span></div>
+          </div>
+          <div class="plf-btn-row">
+            ${tierBadge(act.tier)}
+            <span class="plf-pill">${slLabel(act.seriesLength)}</span>
+            <span class="plf-pill ${act.completed ? 'green' : ''}">${act.completedCount}/${act.totalCount || (act.objectives || []).length} Complete</span>
+            ${act.canSwitch ? `<button type="button" class="plf-btn ghost" data-plf-path-change="1">${pathChanging ? 'Hide Picker' : 'Switch Club'}</button>` : ''}
+            ${act.canSwitch ? '<button type="button" class="plf-btn ghost" data-plf-path-clear="1">Clear</button>' : ''}
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#9bb0c9">
+          <span style="padding:3px 8px;border-radius:6px;background:rgba(56,226,255,.08);color:#7dd3fc"><b>Official RLCS Only:</b> 3v3 · 2v2 · 1v1 (Excludes 6Mans, Showmatches &amp; FIFAe)</span>
+          <span style="padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.05)">Tracked Matches: 3v3 (${act.byMode?.['3v3'] || 0}) &middot; 2v2 (${act.byMode?.['2v2'] || 0}) &middot; 1v1 (${act.byMode?.['1v1'] || 0})</span>
+          ${act.insideConn ? `<span style="padding:3px 8px;border-radius:6px;background:rgba(126,231,135,.12);color:#7ee787">🤝 Inside Connection (${esc(act.insideFriendName)} · ${act.insideFriendChem} Chem): -15% Stat Targets!</span>` : ''}
+        </div>
+        ${act.signed ? '<div style="padding:9px 12px;border-radius:8px;background:rgba(126,231,135,.14);border:1px solid rgba(126,231,135,.4);color:#7ee787;font-weight:800;font-size:12px">🎉 Dream Move Complete! You are now on this club.</div>' : ''}
+        ${!act.signed && act.offerSent ? '<div style="padding:9px 12px;border-radius:8px;background:rgba(126,231,135,.14);border:1px solid rgba(126,231,135,.4);color:#7ee787;font-weight:800;font-size:12px">📩 All Objectives Complete! Guaranteed official contract offer sent — check Inbox or Agency → Offers to sign or counter!</div>' : ''}
+        ${!act.signed && act.waitingWindow ? '<div style="padding:9px 12px;border-radius:8px;background:rgba(255,209,102,.12);border:1px solid rgba(255,209,102,.4);color:#ffd166;font-weight:800;font-size:12px">✅ All Objectives Complete! Guaranteed contract offer will arrive automatically on Day 1 of the next open transfer window!</div>' : ''}
+        <div class="plf-grid-2">
+          ${(act.objectives || []).map((o) => `
+            <div class="plf-row" style="flex-direction:column;align-items:stretch;gap:6px;padding:10px 12px;${o.isSpecial ? 'grid-column:1 / -1;background:linear-gradient(90deg,rgba(255,209,102,.09),rgba(168,85,247,.08));' : ''}border-color:${o.done ? 'rgba(126,231,135,.45)' : (o.isSpecial ? 'rgba(255,209,102,.45)' : 'rgba(255,255,255,.08)')}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <div style="font-weight:800;color:${o.done ? '#7ee787' : (o.isSpecial ? '#ffd166' : '#fff')};font-size:12.5px">${o.done ? '✅' : (o.isSpecial ? '🏆 SPECIAL MISSION:' : '🎯')} ${esc(o.label)}</div>
+                <div style="font-weight:900;font-size:12.5px;color:${o.done ? '#7ee787' : (o.isSpecial ? '#ffd166' : '#38e2ff')}">${o.current} / ${o.target}</div>
+              </div>
+              <div class="plf-bar-wrap" style="width:100%;height:7px"><div class="plf-bar" style="width:${o.pct}%;background:${o.done ? '#7ee787' : (o.isSpecial ? 'linear-gradient(90deg,#f59e0b,#ffd166)' : 'linear-gradient(90deg,#38e2ff,#a855f7)')}"></div></div>
+            </div>`).join('')}
+        </div>
+      </div>` : `
+      <div class="plf-card" style="padding:14px 16px;gap:6px">
+        <div style="font-size:15px;font-weight:900;color:#fff">🎯 Set Your Season Career Path</div>
+        <div style="font-size:12px;color:#9bb0c9">Pick any dream club across any region and click <b>View Challenges</b> to inspect its objectives first. Complete all official RLCS objectives (3v3, 2v2, and 1v1 RLCS — auto-scaled to <b>${slLabel(cp.seriesLength)}</b>, plus a <b>🏆 Special Mission</b> for Contender &amp; Superteam orgs) to earn a <b>guaranteed contract offer</b>!</div>
+      </div>`;
+
+    const pickerHtml = showPicker ? `
+      <div class="plf-card" style="gap:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div class="plf-name">Choose Target Club (${filtered.length})</div>
+          <input type="text" data-plf-path-search="1" value="${esc(pathSearch)}" placeholder="Search club or region..." style="background:rgba(15,23,42,.9);border:1px solid rgba(56,226,255,.35);border-radius:7px;color:#fff;padding:6px 10px;font-size:12px;min-width:200px">
+        </div>
+        <div class="plf-btn-row">
+          ${regions.map((r) => `<button type="button" class="plf-btn ${pathRegion === r ? '' : 'ghost'}" data-plf-path-reg="${esc(r)}">${esc(r)}</button>`).join('')}
+        </div>
+        <div class="plf-list" style="max-height:420px;overflow-y:auto">
+          ${filtered.slice(0, 60).map((c) => {
+            const pv = c.preview;
+            const isOpen = pathPreviewId === c.id;
+            const isAct = act && act.clubId === c.id;
+            return `
+            <div class="plf-row" style="flex-direction:column;align-items:stretch;gap:8px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                <div>
+                  <div style="font-weight:800;color:#fff">${esc(c.name)} <span style="color:#38e2ff;font-size:11px">${esc(c.region)}</span> &middot; <span style="color:#ffd166;font-size:11px">${c.avgOvr} Avg OVR</span></div>
+                  <div style="font-size:11px;color:#8fa8c2;display:flex;align-items:center;gap:6px;margin-top:2px;flex-wrap:wrap">
+                    ${tierBadge(c.tier)}
+                    ${pv && pv.special ? `<span style="color:#ffd166;font-size:10.5px;font-weight:800">🏆 + Special Mission</span>` : ''}
+                    ${c.friendName ? `<span style="color:#7ee787">🤝 Friend: ${esc(c.friendName)} (${c.friendChem} Chem · -15% targets)</span>` : ''}
+                  </div>
+                </div>
+                <div class="plf-btn-row">
+                  <button type="button" class="plf-btn ghost" data-plf-path-preview="${c.id}">${isOpen ? 'Hide Challenges' : 'View Challenges'}</button>
+                  <button type="button" class="plf-btn ${isAct ? 'ghost' : ''}" data-plf-path-set="${c.id}" ${isAct ? 'disabled' : ''}>${isAct ? 'Active Target' : 'Set Target'}</button>
+                </div>
+              </div>
+              ${isOpen && pv ? `
+                <div style="padding:10px 12px;border-radius:8px;background:rgba(8,14,26,.78);border:1px solid rgba(56,226,255,.26);display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px;font-size:11.5px;color:#dbeafe">
+                  <div>🎯 <b>Target OVR:</b> ${pv.ovr} OVR</div>
+                  <div>🎯 <b>RLCS Series Wins:</b> ${pv.wins}</div>
+                  <div>🎯 <b>RLCS Goals:</b> ${pv.goals}${pv.insideConn ? ' <span style="color:#7ee787">(-15%)</span>' : ''}</div>
+                  <div>🎯 <b>RLCS Assists + Saves:</b> ${pv.astSaves}${pv.insideConn ? ' <span style="color:#7ee787">(-15%)</span>' : ''}</div>
+                  ${pv.special ? `<div style="grid-column:1 / -1;padding-top:4px;border-top:1px solid rgba(255,209,102,.2);color:#ffd166;font-weight:800">🏆 Special Mission: ${esc(pv.special.label)}</div>` : ''}
+                </div>` : ''}
+            </div>`;
+          }).join('') || '<div style="color:#8fa8c2;font-size:12px">No clubs match your filter.</div>'}
+        </div>
+      </div>` : '';
+
+    const histHtml = (cp.history && cp.history.length) ? `
+      <div class="plf-card" style="gap:8px">
+        <div class="plf-name">Past Season Career Paths</div>
+        <div class="plf-list">
+          ${cp.history.map((h) => `
+            <div class="plf-row">
+              <div style="font-weight:800;color:#fff">Season ${h.season} &middot; ${esc(h.clubName)} (${esc(h.clubRegion || 'RLCS')})</div>
+              <span class="plf-pill ${h.signed ? 'green' : (h.completed ? 'gold' : '')}">${h.signed ? 'SIGNED' : (h.completed ? 'OFFER EARNED' : 'MISSED')}</span>
+            </div>`).join('')}
+        </div>
+      </div>` : '';
+
+    return `${activeHtml}${pickerHtml}${histHtml}`;
+  }
+
   function proLifePageHtml() {
     const d = getData();
     if (!d) {
-      return '<div class="plf-scroll"><div class="plf-wrap"><div class="plf-card"><div class="plf-name">Pro Life Hub</div><div class="plf-desc">Load a Player Career save to access RL6Mans, Feer 1v1s, Gear Shop, Chemistry, Press Room, and GOAT Legacy.</div></div></div></div>';
+      return '<div class="plf-scroll"><div class="plf-wrap"><div class="plf-card"><div class="plf-name">Pro Life Hub</div><div class="plf-desc">Load a Player Career save to access RL6Mans, Feer 1v1s, Gear Shop, Chemistry, Career Path, Press Room, and GOAT Legacy.</div></div></div></div>';
     }
     const hasPress = !!(d.interview && d.interview.pending);
     const left = Math.max(0, (d.activities?.weekMax || 2) - (d.activities?.weekUsed || 0));
+    const cpAct = d.careerPath && d.careerPath.active;
+    const pathBadge = cpAct ? (cpAct.completed ? 'DONE' : `${cpAct.completedCount}/${cpAct.totalCount || (cpAct.objectives || []).length}`) : '';
     const tabs = [
       ['grind', `🎮 Play & Grind (${left}/2)`],
       ['shop', '🛍️ Gear & Lifestyle Shop'],
-      ['chem', `🤝 Chemistry (${d.chemistry?.avgTeamChem || 55})`],
+      ['chem', `🤝 Chemistry (${d.chemistry?.avgTeamChem || 50})`],
+      ['path', '🎯 Career Path', pathBadge],
       ['press', '🎙️ Press Room', hasPress ? 'LIVE' : ''],
       ['legacy', `👑 Legacy & GOAT (#${d.legacy?.userRank || 11})`],
     ];
@@ -830,6 +954,7 @@
     if (subTab === 'shop') body = renderShop(d);
     else if (subTab === 'grind') body = renderGrind(d);
     else if (subTab === 'chem') body = renderChem(d);
+    else if (subTab === 'path') body = renderCareerPath(d);
     else if (subTab === 'press') body = renderPress(d);
     else body = renderLegacy(d);
 
@@ -1175,11 +1300,48 @@
     }
   }, true);
 
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (!t || !t.dataset) return;
+    if (t.dataset.plfPathSearch) {
+      pathSearch = String(t.value || '');
+      if (typeof render === 'function') render();
+      const inp = document.querySelector('[data-plf-path-search]');
+      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    }
+  }, true);
+
   document.addEventListener('click', async (e) => {
     const t = e.target && e.target.closest ? e.target.closest(
-      '[data-plf-sub],[data-plf-cat],[data-plf-buy],[data-plf-sim],[data-plf-play],[data-plf-resume],[data-plf-cancel-live],[data-plf-abort-live],[data-plf-close-ft],[data-plf-shuffle],[data-plf-bo],[data-plf-goat-toggle],[data-plf-hangout],[data-plf-recruit],[data-plf-tone],[data-plf-dismiss],[data-plf-open-press]'
+      '[data-plf-sub],[data-plf-cat],[data-plf-buy],[data-plf-sim],[data-plf-play],[data-plf-resume],[data-plf-cancel-live],[data-plf-abort-live],[data-plf-close-ft],[data-plf-shuffle],[data-plf-bo],[data-plf-goat-toggle],[data-plf-hangout],[data-plf-recruit],[data-plf-tone],[data-plf-dismiss],[data-plf-open-press],[data-plf-path-reg],[data-plf-path-preview],[data-plf-path-set],[data-plf-path-change],[data-plf-path-clear]'
     ) : null;
     if (!t) return;
+    if (t.dataset.plfPathPreview) {
+      const cid = Number(t.dataset.plfPathPreview);
+      pathPreviewId = (pathPreviewId === cid) ? null : cid;
+      if (typeof render === 'function') render();
+      return;
+    }
+    if (t.dataset.plfPathReg) {
+      pathRegion = String(t.dataset.plfPathReg);
+      if (typeof render === 'function') render();
+      return;
+    }
+    if (t.dataset.plfPathChange) {
+      pathChanging = !pathChanging;
+      if (typeof render === 'function') render();
+      return;
+    }
+    if (t.dataset.plfPathSet) {
+      pathChanging = false;
+      await sendPc({ op: 'set-career-path', clubId: Number(t.dataset.plfPathSet) });
+      return;
+    }
+    if (t.dataset.plfPathClear) {
+      pathChanging = false;
+      await sendPc({ op: 'clear-career-path' });
+      return;
+    }
     if (t.dataset.plfCloseFt) {
       openFtModalId = null;
       const ov = document.getElementById('plf-ft-overlay');

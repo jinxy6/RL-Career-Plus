@@ -33,7 +33,7 @@ function crowdEventPath() {
 }
 
 function ensureCrowdSettings(state) {
-  const defaults = { mode: 'lan', volume: 0.45, goalVolume: 0.75, saveVolume: 0.70, ultrasVolume: 0.65, ultrasWalkout: true, saves: true };
+  const defaults = { mode: 'lan', volume: 0.45, goalVolume: 0.75, saveVolume: 0.70, ultrasVolume: 0.65, ultrasWalkout: true, saves: true, victoryMusic: true, musicVolume: 0.60 };
   if (!state || typeof state !== 'object') return defaults;
   if (!state.cpCrowd || typeof state.cpCrowd !== 'object') {
     state.cpCrowd = { ...defaults };
@@ -44,8 +44,10 @@ function ensureCrowdSettings(state) {
   state.cpCrowd.goalVolume = clamp01(state.cpCrowd.goalVolume, defaults.goalVolume);
   state.cpCrowd.saveVolume = clamp01(state.cpCrowd.saveVolume, defaults.saveVolume);
   state.cpCrowd.ultrasVolume = clamp01(state.cpCrowd.ultrasVolume, defaults.ultrasVolume);
+  state.cpCrowd.musicVolume = clamp01(state.cpCrowd.musicVolume, defaults.musicVolume);
   if (typeof state.cpCrowd.ultrasWalkout !== 'boolean') state.cpCrowd.ultrasWalkout = true;
   if (typeof state.cpCrowd.saves !== 'boolean') state.cpCrowd.saves = true;
+  if (typeof state.cpCrowd.victoryMusic !== 'boolean') state.cpCrowd.victoryMusic = true;
   return state.cpCrowd;
 }
 
@@ -83,7 +85,17 @@ function crowdEligibility(engine, state, fx) {
   const stage = String(fx.stage || '').toLowerCase();
   const isGroup = stage === 'group' || stage === 'groups' || stage === 'swiss' || stage === 'qualifier';
   const isGrandFinal = stage === 'gf' || stage === 'final' || stage === 'grandfinal';
-  const isCupOrIntl = !!(cup || fx.cupId != null || evKind === 'worldcup' || evKind === 'fifae' || evKind === 'cup' || evKind === 'intl');
+  const isEwc = !!(fx.__cpEwcMatch || evKind === 'ewc');
+  const isCupOrIntl = !!(isEwc || cup || fx.cupId != null || evKind === 'worldcup' || evKind === 'fifae' || evKind === 'cup' || evKind === 'intl');
+
+  if (isEwc && cfg.mode !== 'off') {
+    return {
+      active: true,
+      hype: isGrandFinal ? 4 : 3,
+      tier: 'ewc',
+      label: `Esports World Cup Riyadh${isGrandFinal ? ' Grand Final' : ''} (LAN Arena)`,
+    };
+  }
 
   if (cfg.mode === 'always') {
     return {
@@ -292,29 +304,61 @@ function startCrowdWatcher(getState, engine, emitToRenderer, log) {
 
       const st = typeof getState === 'function' ? getState() : null;
       const cfg = ensureCrowdSettings(st);
-      if (cfg.mode === 'off') return;
+      const isMatchEnd = ev.type === 'match_end';
+      if (cfg.mode === 'off' && !(isMatchEnd && cfg.victoryMusic)) return;
       if ((ev.type === 'save' || ev.type === 'epic_save') && !cfg.saves) return;
-      if (ev.type === 'kickoff' && !cfg.ultrasWalkout) return;
+      if (ev.type === 'kickoff' && !cfg.ultrasWalkout && !cfg.victoryMusic) return;
 
       const fx = st && st.pendingMatch != null && typeof engine.fixtureById === 'function'
         ? engine.fixtureById(st, st.pendingMatch)
         : activeFixtureOf(engine, st);
       const elig = crowdEligibility(engine, st, fx);
-      if (!elig.active) {
+      if (!elig.active && !(isMatchEnd && cfg.victoryMusic) && ev.type !== 'kickoff') {
         if (log) log(`crowd event "${ev.type}" suppressed (${elig.label})`);
         return;
       }
+
+      // Detect whether this match_end clinches a Major / Worlds / World Cup / EWC Championship Grand Final!
+      let musicKind = null;
+      if (isMatchEnd && cfg.victoryMusic) {
+        const fxEv = fx && fx.eventId != null ? (st && st.events || []).find((e) => e && e.id === fx.eventId) : null;
+        const fxKind = String((fxEv && fxEv.kind) || (fx && fx.kind) || '').toLowerCase();
+        const fxStage = String((fx && fx.stage) || '').toLowerCase();
+        const isBigLan = fxKind === 'major' || fxKind === 'worlds' || fxKind === 'ewc' || !!(fx && (fx.__cpEwcMatch || fx.wcId != null || fx.cupId != null));
+        const isFinal = fxStage === 'final' || fxStage === 'gf' || fxStage === 'grandfinal';
+        const need = Math.ceil((Number(fx && fx.bestOf) || 5) / 2);
+        const hW = Number(fx && fx.homeWins) || 0;
+        const aW = Number(fx && fx.awayWins) || 0;
+        const bG = Number(ev.blueScore != null ? ev.blueScore : ev.homeGoals) || 0;
+        const oG = Number(ev.orangeScore != null ? ev.orangeScore : ev.awayGoals) || 0;
+        const nextHW = hW + (bG > oG ? 1 : 0);
+        const nextAW = aW + (oG > bG ? 1 : 0);
+        const seriesClinched = (nextHW >= need) || (nextAW >= need) || need <= 1;
+        musicKind = (isBigLan && isFinal && seriesClinched) ? 'championship' : 'match_end';
+      }
+
+      const assetsNow = audioAssets();
+      const matchMusicFile = resolveAudioFile('victory_match.mp3');
+      const majorMusicFile = resolveAudioFile('victory_major.mp3');
+      const verTag = (p) => { try { return '?v=' + Math.floor(fs.statSync(p).mtimeMs); } catch { return ''; } };
 
       const payload = {
         ...ev,
         hype: elig.hype,
         tier: elig.tier,
         label: elig.label,
+        crowdActive: elig.active && cfg.mode !== 'off',
+        musicKind,
+        matchMusicUrl: matchMusicFile ? (pathToFileURL(matchMusicFile).href + verTag(matchMusicFile)) : '',
+        majorMusicUrl: majorMusicFile ? (pathToFileURL(majorMusicFile).href + verTag(majorMusicFile)) : '',
         volume: cfg.volume,
         goalVolume: cfg.goalVolume,
         saveVolume: cfg.saveVolume,
         ultrasVolume: cfg.ultrasVolume,
-        ultrasWalkout: cfg.ultrasWalkout,
+        musicVolume: cfg.musicVolume,
+        victoryMusic: cfg.victoryMusic,
+        ultrasWalkout: cfg.ultrasWalkout && elig.active && cfg.mode !== 'off',
+        ...assetsNow,
       };
       if (log) log(`crowd pop trigger -> ${ev.type} (hype=${elig.hype}, ot=${!!ev.overtime}, clock=${ev.clock})`);
       if (typeof emitToRenderer === 'function') emitToRenderer(payload);
@@ -366,6 +410,14 @@ function handleCrowdCommand(engine, state, cmd) {
     cfg.saves = !!cmd.enabled;
     return { ok: true, cpCrowd: buildCrowdSnapshot(engine, state) };
   }
+  if (cmd.op === 'set-music') {
+    cfg.victoryMusic = !!cmd.enabled;
+    return { ok: true, cpCrowd: buildCrowdSnapshot(engine, state) };
+  }
+  if (cmd.op === 'set-music-vol') {
+    cfg.musicVolume = Math.max(0, Math.min(1, Number(cmd.volume) || 0));
+    return { ok: true, cpCrowd: buildCrowdSnapshot(engine, state) };
+  }
   return { ok: false, error: 'Unknown crowd command: ' + cmd.op };
 }
 
@@ -374,6 +426,9 @@ function buildCrowdSnapshot(engine, state) {
   const fx = activeFixtureOf(engine, state);
   const elig = crowdEligibility(engine, state, fx);
   const assets = audioAssets();
+  const customMatchMusic = resolveAudioFile('victory_match.mp3');
+  const customMajorMusic = resolveAudioFile('victory_major.mp3');
+  const verM = (p) => { try { return '?v=' + Math.floor(fs.statSync(p).mtimeMs); } catch { return ''; } };
   const now = Date.now();
   if (_cachedDllInstalled == null || now - _cachedDllTs > 30000) {
     const base = bmBaseDir();
@@ -386,10 +441,14 @@ function buildCrowdSnapshot(engine, state) {
     goalVolume: cfg.goalVolume,
     saveVolume: cfg.saveVolume,
     ultrasVolume: cfg.ultrasVolume,
+    musicVolume: cfg.musicVolume,
+    victoryMusic: cfg.victoryMusic,
     ultrasWalkout: cfg.ultrasWalkout,
     saves: cfg.saves,
     nextMatch: elig,
     dllInstalled: _cachedDllInstalled,
+    matchMusicUrl: customMatchMusic ? (pathToFileURL(customMatchMusic).href + verM(customMatchMusic)) : '',
+    majorMusicUrl: customMajorMusic ? (pathToFileURL(customMajorMusic).href + verM(customMajorMusic)) : '',
     ...assets,
   };
 }

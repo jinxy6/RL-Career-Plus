@@ -158,7 +158,9 @@ function openInspectorWs(wsUrl) {
 
   const port = Number(process.env.RLCPLUS_PORT) || await findFreePort(9345);
   const childEnv = { ...process.env };
-  delete childEnv.ELECTRON_RUN_AS_NODE;
+  for (const k of Object.keys(childEnv)) {
+    if (/^electron_run_as_node$/i.test(k)) delete childEnv[k];
+  }
   say(`Launching ${exe} (--inspect=${port})`);
   const child = spawn(exe, [`--inspect=${port}`], { detached: true, stdio: 'ignore', cwd: path.dirname(exe), env: childEnv });
   let childExited = false;
