@@ -449,7 +449,58 @@ function makeExpandedPlayerObj(id, entry, teamId = -1, opts = {}) {
     careerTitles: 0,
     titles: [],
     retired: false,
+    // Fields every Hub player has (beta.38 makePlayer). Without season/career the Hub's
+    // end-of-season MVP loop crashes on `season.mvps` and the career can't reach next season.
+    isUser: false,
+    absence: null,
+    moraleStage: 'happy',
+    wantsOut: false,
+    refusing: false,
+    benchedRun: 0,
+    contractSeasons: teamId >= 0 ? 2 + (h % 2) : 0, // matches contractEnds (this season counts as 1)
+    season: cpEmptyStats(),
+    career: cpEmptyStats(),
   };
+}
+
+// Same shape as the Hub's emptyStats() (beta.38).
+function cpEmptyStats() {
+  return { games: 0, goals: 0, assists: 0, saves: 0, shots: 0, mvps: 0, wins: 0, losses: 0 };
+}
+const CP_STAT_KEYS = Object.keys(cpEmptyStats());
+
+// Repairs saves that already contain add-on players created without the Hub's player fields.
+// Only fills what is missing or broken, so Hub-created players are never changed.
+function repairPlayerShapesOnState(state) {
+  if (!state || !Array.isArray(state.players)) return 0;
+  const season = Number(state.season) || 1;
+  let fixed = 0;
+  for (const p of state.players) {
+    if (!p || typeof p !== 'object') continue;
+    let touched = false;
+    for (const key of ['season', 'career']) {
+      const s = p[key];
+      if (!s || typeof s !== 'object' || Array.isArray(s)) {
+        p[key] = cpEmptyStats();
+        touched = true;
+        continue;
+      }
+      for (const k of CP_STAT_KEYS) {
+        if (typeof s[k] !== 'number' || !Number.isFinite(s[k])) { s[k] = 0; touched = true; }
+      }
+    }
+    if (typeof p.contractSeasons !== 'number' || !Number.isFinite(p.contractSeasons)) {
+      const left = Number(p.contractEnds) - season + 1; // Hub: 1 = expires at the end of this season
+      p.contractSeasons = (Number(p.teamId) >= 0) ? Math.min(4, Math.max(1, Number.isFinite(left) ? left : 1)) : 0;
+      touched = true;
+    }
+    const defaults = { isUser: false, absence: null, moraleStage: 'happy', wantsOut: false, refusing: false, benchedRun: 0 };
+    for (const [k, v] of Object.entries(defaults)) {
+      if (p[k] === undefined) { p[k] = v; touched = true; }
+    }
+    if (touched) fixed++;
+  }
+  return fixed;
 }
 
 // Reconcile existing saves so expanded players created before photo/rating calibration get real:true + calibrated OVR!
@@ -899,6 +950,7 @@ function ensureTop32OnState(state) {
           existingFA.teamId = tid;
           if (!existingFA.wage) existingFA.wage = Math.round(400 + (pl.rating - 60) * 28);
           if (!existingFA.contractEnds || existingFA.contractEnds <= season) existingFA.contractEnds = season + 2;
+          if (!(Number(existingFA.contractSeasons) >= 1)) existingFA.contractSeasons = existingFA.contractEnds - season + 1;
           pids.push(existingFA.id);
         } else {
           maxPlayerId += 1;
@@ -1303,6 +1355,7 @@ function ensureAllWorldFeatures(engine, state) {
     reconcileExpandedPlayersOnState(state);
     runTop32OpenQualifiers(engine, state);
     applyCuratedNationalSquadsOnState(state);
+    repairPlayerShapesOnState(state);
   }
 }
 
@@ -1347,6 +1400,7 @@ function wrapWorldEngine(engine, opts) {
       if (st && Array.isArray(st.players)) {
         ensureExpandedNationsOnState(st);
         ensureTop32OnState(st);
+        repairPlayerShapesOnState(st);
       }
       const out = orig.apply(this, args);
       if (st && Array.isArray(st.players)) {
@@ -1387,6 +1441,7 @@ module.exports = {
   applyCuratedNationalSquadsOnState,
   ensureTop32OnState,
   reconcileExpandedPlayersOnState,
+  repairPlayerShapesOnState,
   loadBundledPlayerPhotos,
   injectPlayerPhotosIntoSnapshot,
   exportExpandedBotPhotos,

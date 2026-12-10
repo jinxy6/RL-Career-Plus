@@ -2,6 +2,10 @@
 
 **RL Career+** is a standalone, non-destructive community add-on for **RL Career Hub (`0.2.0-beta.36–beta.38`)**, supporting **both Manager Career and Player Career** (plus full compatibility with **Kick Off**, **Kickoff Strats**, and **Pro Presets**). It launches alongside your existing install in-memory without modifying `RL Career Hub.exe`, `app.asar`, or breaking your existing saves.
 
+## What's New in v1.3.1
+
+- **Fixed "Start Next Season" doing nothing (stuck at the end of a season):** World Expansion players were missing the season/career stats the Hub reads when it picks the season MVP, so the season could never end. New players now get the Hub's full player data, and **existing stuck careers repair themselves automatically** the next time you open them with RL Career+ — just click **Start next season** again. Hub-created players and your progress are untouched.
+
 ## What's New in v1.3.0
 
 ### 1. RLCS 2026/2027 Animated Broadcast HUD & Post-Game Leaderboard (`rlcareerplus.dll`)

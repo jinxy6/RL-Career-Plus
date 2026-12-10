@@ -398,4 +398,39 @@ assert.deepStrictEqual(mockNatState.teams[0].playerIds, [1, 2, 3, 4], 'France sq
 assert.deepStrictEqual(mockNatState.teams[0].lineup, [1, 2, 3], 'France starting 3 is [zen, Vatira, juicy]');
 console.log('[PASS] 11. Curated European National Team Squads (24 nations) verified');
 
+// 12. Add-on players must have the Hub's player shape, or the Hub's end-of-season MVP loop
+//     crashes on `season.mvps` and the career can never start the next season.
+{
+  const HUB_STAT_KEYS = ['games', 'goals', 'assists', 'saves', 'shots', 'mvps', 'wins', 'losses'];
+  const natState = { season: 2, players: [{ id: 1, name: 'HubGuy', teamId: 0, season: { games: 3, goals: 1, assists: 0, saves: 0, shots: 2, mvps: 1, wins: 2, losses: 1 }, career: { games: 9, goals: 4, assists: 1, saves: 2, shots: 7, mvps: 2, wins: 5, losses: 4 }, contractSeasons: 2, isUser: false, absence: null, moraleStage: 'happy', wantsOut: false, refusing: false, benchedRun: 0 }], teams: [] };
+  const hubGuyBefore = JSON.stringify(natState.players[0]);
+  worldExp.ensureExpandedNationsOnState(natState);
+  const added = natState.players.filter((p) => p.cpWorldExpanded);
+  assert(added.length > 0, 'World expansion added players');
+  for (const p of added) {
+    for (const key of ['season', 'career']) {
+      assert(p[key] && typeof p[key] === 'object', `${p.name} has ${key} stats`);
+      for (const k of HUB_STAT_KEYS) assert.strictEqual(p[key][k], 0, `${p.name} ${key}.${k} starts at 0`);
+    }
+    assert(Number.isFinite(p.contractSeasons), `${p.name} has a numeric contractSeasons`);
+  }
+  assert.strictEqual(JSON.stringify(natState.players[0]), hubGuyBefore, 'Hub players untouched');
+
+  // Old saves: players created before this fix (no season/career/contractSeasons) get repaired
+  const oldSave = { season: 2, players: [
+    { id: 5, name: 'OldAddon', teamId: 3, contractEnds: 3, cpWorldExpanded: true, goals: 0, mvp: 0 },
+    { id: 6, name: 'OldFA', teamId: -1, contractEnds: 0, cpWorldExpanded: true },
+    JSON.parse(hubGuyBefore),
+  ] };
+  const repaired = worldExp.repairPlayerShapesOnState(oldSave);
+  assert.strictEqual(repaired, 2, 'Both broken add-on players repaired, Hub player left alone');
+  assert.strictEqual(oldSave.players[0].season.mvps, 0, 'Repaired player has season.mvps');
+  assert.strictEqual(oldSave.players[0].career.games, 0, 'Repaired player has career stats');
+  assert.strictEqual(oldSave.players[0].contractSeasons, 2, 'contractEnds season 3 from season 2 = 2 seasons left (Hub counts this season)');
+  assert.strictEqual(oldSave.players[1].contractSeasons, 0, 'Free agent has contractSeasons 0 like the Hub');
+  assert.strictEqual(JSON.stringify(oldSave.players[2]), hubGuyBefore, 'Complete Hub player unchanged by repair');
+  assert.strictEqual(worldExp.repairPlayerShapesOnState(oldSave), 0, 'Repair is idempotent');
+}
+console.log('[PASS] 12. Add-on players have Hub season/career stats + old saves repaired (next-season mvps crash)');
+
 console.log('ALL WORLD EXPANSION TESTS PASSED!');
