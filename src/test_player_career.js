@@ -228,16 +228,36 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
   assert(sb6m && Array.isArray(sb6m.header) && sb6m.header.join(' ').includes('RL6MANS'), 'Custom RL6Mans scorebug has valid header array');
   // Verify -noeac is added for non-RLBot launches, while -rlbot launches stay free of the blocking EAC dialog
   const { wrapGameLaunch } = require('./inproc');
+  const realAppData = process.env.APPDATA;
+  const fakeAppData = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'cp-appdata-'));
+  process.env.APPDATA = fakeAppData;
+  const nameFile = require('path').join(fakeAppData, 'bakkesmod', 'bakkesmod', 'data', 'rlcareermode', 'career_name.txt');
+  fs.mkdirSync(require('path').dirname(nameFile), { recursive: true });
   let capturedArgs = '';
+  let nameAtSpawn = null;
   const mockGl = {
     rlbotGameArgs: () => '-rlbot RLBot_ControllerURL=127.0.0.1:23233 -nomovie',
-    startGameVerbatim: (_exe, args) => { capturedArgs = args; },
+    startGameVerbatim: (_exe, args) => { capturedArgs = args; nameAtSpawn = fs.readFileSync(nameFile, 'utf8'); },
+    startMatch: (opts) => opts,
   };
   wrapGameLaunch(mockGl);
+  fs.writeFileSync(nameFile, 'MyPlayer\n', 'utf8'); // left over from the previous match's arm
   mockGl.startGameVerbatim('RocketLeague.exe', '-rlbot RLBot_ControllerURL=127.0.0.1:23233 -nomovie');
   assert(!capturedArgs.includes('-noeac'), '-rlbot launches omit -noeac so the blocking EAC modal does not stall port 23233');
+  assert.strictEqual(nameAtSpawn.trim(), '', 'career name is cleared before Rocket League starts, so rlcareerplus does not rename at the main menu');
   mockGl.startGameVerbatim('RocketLeague.exe', '-nomovie -epicapp=Sugar');
   assert(capturedArgs.includes('-noeac'), 'non-RLBot launches include -noeac');
+  // RLBot launching the game itself: the Hub's onGameLaunch still runs, after the name is cleared
+  fs.writeFileSync(nameFile, 'MyPlayer\n', 'utf8');
+  let hubOnLaunch = 0;
+  const sentOpts = mockGl.startMatch({ spec: '{}', onGameLaunch: () => { hubOnLaunch++; } });
+  assert.strictEqual(fs.readFileSync(nameFile, 'utf8').trim(), 'MyPlayer', 'starting an RLBot match alone does not clear the name (games 2+ of a series keep it)');
+  sentOpts.onGameLaunch();
+  assert.strictEqual(hubOnLaunch, 1, "Hub's own onGameLaunch still runs");
+  assert.strictEqual(fs.readFileSync(nameFile, 'utf8').trim(), '', 'name cleared when RLBot launches the game');
+  assert.strictEqual(mockGl.startMatch({ spec: '{}', onGameLaunch: null }).onGameLaunch, null, 'no onGameLaunch is added when the Hub passes none');
+  process.env.APPDATA = realAppData;
+  fs.rmSync(fakeAppData, { recursive: true, force: true });
   engine.applyUserResult(state, fx6m, { teamGoals: 3, oppGoals: 1 });
   engine.applyUserResult(state, fx6m, { teamGoals: 2, oppGoals: 1 });
   const fin6m = engine.applyUserResult(state, fx6m, { teamGoals: 4, oppGoals: 2 });

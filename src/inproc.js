@@ -697,6 +697,26 @@ function findCachedModule(re) {
   return null;
 }
 
+// rlcareerplus.dll reads career_name.txt in onLoad and renames the local player straight away.
+// The Hub now opens Rocket League at its main menu and loads BakkesMod there, so a name left over
+// from the previous match made the plugin rename the menu player mid-startup: BakkesMod never got
+// to start RCON and the game hung or closed ("next series does not open"). The first launch of a
+// Hub session worked only because startup clears the file. Clear it before every game launch too;
+// the arm wrap below writes the name again once the match is running.
+function clearCareerNameFile(log, why) {
+  try {
+    const nameFile = path.join(process.env.APPDATA || '', 'bakkesmod', 'bakkesmod', 'data', 'rlcareermode', 'career_name.txt');
+    if (!fs.existsSync(nameFile)) return false;
+    if (!fs.readFileSync(nameFile, 'utf8').trim()) return false;
+    fs.writeFileSync(nameFile, '\n', 'utf8');
+    if (log) log('cleared career name before ' + (why || 'game launch') + ' (no main-menu rename while BakkesMod loads)');
+    return true;
+  } catch (e) {
+    if (log) log('career name clear skipped: ' + e.message);
+    return false;
+  }
+}
+
 function syncCareerNamePlugin(name, log) {
   try {
     const bm = path.join(process.env.APPDATA || '', 'bakkesmod', 'bakkesmod');
@@ -1550,26 +1570,39 @@ function applyChemistryRelayToMatchOpts(opts, state, log) {
   return { ...opts, __cpChemWrapped: true, spec: nextSpecObj };
 }
 
+// When RLBot has to launch Rocket League itself, the Hub passes onGameLaunch; clear the name then too.
+function clearNameOnRlbotGameLaunch(opts, log) {
+  if (!opts || typeof opts !== 'object' || typeof opts.onGameLaunch !== 'function' || opts.onGameLaunch.__cpNameClear) return opts;
+  const origOnLaunch = opts.onGameLaunch;
+  const onGameLaunch = function cpOnGameLaunch(...a) {
+    clearCareerNameFile(log, 'RLBot game launch');
+    return origOnLaunch.apply(this, a);
+  };
+  onGameLaunch.__cpNameClear = true;
+  return { ...opts, onGameLaunch };
+}
+
 function wrapGameLaunch(gl, log) {
   if (!gl || gl.__careerPlusGL) return false;
   gl.__careerPlusGL = true;
   const origStartMatch = gl.startMatch;
   if (typeof origStartMatch === 'function') {
     gl.startMatch = function cpStartMatch(opts, ...rest) {
-      const nextOpts = applyChemistryRelayToMatchOpts(opts, liveState, log);
+      const nextOpts = clearNameOnRlbotGameLaunch(applyChemistryRelayToMatchOpts(opts, liveState, log), log);
       return origStartMatch.call(this, nextOpts, ...rest);
     };
   }
   const origStartMatchEpic = gl.startMatchWithEpicLogRecovery;
   if (typeof origStartMatchEpic === 'function') {
     gl.startMatchWithEpicLogRecovery = function cpStartMatchEpic(opts, ...rest) {
-      const nextOpts = applyChemistryRelayToMatchOpts(opts, liveState, log);
+      const nextOpts = clearNameOnRlbotGameLaunch(applyChemistryRelayToMatchOpts(opts, liveState, log), log);
       return origStartMatchEpic.call(this, nextOpts, ...rest);
     };
   }
   const origVerbatim = gl.startGameVerbatim;
   if (typeof origVerbatim === 'function') {
     gl.startGameVerbatim = function cpStartGameVerbatim(exe, args, opts) {
+      clearCareerNameFile(log, 'game launch');
       const fixedArgs = ensureNoEacWhenSafe(sanitizeEpicCmd(args));
       if (log && fixedArgs !== args) log('epic cmdline sanitized (preserved flags after username)');
       return origVerbatim.call(this, exe, fixedArgs, opts);
@@ -1580,6 +1613,7 @@ function wrapGameLaunch(gl, log) {
       documents, expectedExe, openUri, isRunning, kill, spawnGame, sleep, current, timeoutMs = 120000, beforeOwnCopy = async () => { },
     }) {
       if (!current()) return null;
+      clearCareerNameFile(log, 'Epic launch');
       const logDir = path.join(documents, 'My Games', 'Rocket League', 'TAGame', 'Logs');
       const mainLog = path.join(logDir, 'Launch.log');
       const ensureClosed = async (why) => {

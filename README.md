@@ -2,6 +2,10 @@
 
 **RL Career+** is a standalone, non-destructive community add-on for **RL Career Hub (`0.2.0-beta.36–beta.38`)**, supporting **both Manager Career and Player Career** (plus full compatibility with **Kick Off**, **Kickoff Strats**, and **Pro Presets**). It launches alongside your existing install in-memory without modifying `RL Career Hub.exe`, `app.asar`, or breaking your existing saves.
 
+## What's New in v1.3.3
+
+- **Fixed the next series not opening (game freezes or closes, back to the Hub menu):** In Player Career, the first series after opening the Hub worked, but the next one froze or closed Rocket League before the match could start. RL Career+ left your player name from the previous match in place, so its BakkesMod plugin renamed you at the main menu while BakkesMod was still loading, which blocked it. The name is now cleared before every game launch and set again once the match is running, so you can play series after series. Saves and progress are untouched.
+
 ## What's New in v1.3.2
 
 - **Fixed getting stuck after a series (`Cannot read properties of undefined (reading 'assists')`):** After you finish a series, the Hub simulates the rest of the day's matches. World Expansion players missing their season stats crashed that step, so the next series wouldn't start, the scoreboard got stuck, or the day wouldn't advance until you relaunched the app. RL Career+ now repairs those players before every match simulation, so you can play series after series without restarting. Saves and progress are untouched.
