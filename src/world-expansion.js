@@ -1383,6 +1383,21 @@ function wrapWorldEngine(engine, opts) {
     engine.nationLineup.__cpCuratedWrap = true;
   }
 
+  // Repair-only guard on every Hub call that simulates games. After a series the Hub calls
+  // nextUserSeries -> settleToday -> simulateFixture directly (no advance/snapshot first), and a
+  // player without `season` stats crashes it in attributeGoals ("reading 'assists'").
+  for (const fnName of ['nextUserSeries', 'settleToday', 'simulateFixture', 'simulateNextGame', 'applyUserResult', 'forfeitUserSeries']) {
+    const orig = engine[fnName];
+    if (typeof orig !== 'function' || orig.__cpShapeGuard) continue;
+    const guarded = function cpShapeGuard(...args) {
+      const st = args[0];
+      if (st && Array.isArray(st.players)) repairPlayerShapesOnState(st);
+      return orig.apply(this, args);
+    };
+    guarded.__cpShapeGuard = true;
+    engine[fnName] = guarded;
+  }
+
   for (const fnName of ['generateLeague', 'newCareer', 'intlView', 'worldCupView', 'scheduleWorldCup', 'respondCoachOffer', 'advance', 'pcAdvance', 'startNextSeason', 'snapshot']) {
     const orig = engine[fnName];
     if (typeof orig !== 'function') continue;

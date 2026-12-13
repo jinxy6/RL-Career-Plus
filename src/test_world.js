@@ -433,4 +433,22 @@ console.log('[PASS] 11. Curated European National Team Squads (24 nations) verif
 }
 console.log('[PASS] 12. Add-on players have Hub season/career stats + old saves repaired (next-season mvps crash)');
 
+// 13. After a series the Hub calls nextUserSeries/simulateFixture directly; broken players must be
+//     repaired before those run, or attributeGoals crashes on `season.assists` and the Hub gets stuck.
+{
+  const seen = [];
+  const fakeEngine = {};
+  for (const fn of ['nextUserSeries', 'settleToday', 'simulateFixture', 'simulateNextGame', 'applyUserResult', 'forfeitUserSeries']) {
+    fakeEngine[fn] = (st) => { seen.push(fn); const p = st.players[0]; p.season.assists++; return fn; };
+  }
+  worldExp.wrapWorldEngine(fakeEngine, {});
+  for (const fn of ['nextUserSeries', 'settleToday', 'simulateFixture', 'simulateNextGame', 'applyUserResult', 'forfeitUserSeries']) {
+    const st = { season: 2, players: [{ id: 9, name: 'Broken', teamId: 1, cpWorldExpanded: true }] };
+    assert.strictEqual(fakeEngine[fn](st), fn, `${fn} still returns the Hub's result`);
+    assert.strictEqual(st.players[0].season.assists, 1, `${fn}: broken player repaired before the Hub ran`);
+  }
+  assert.strictEqual(seen.length, 6, 'All six post-series Hub calls are guarded');
+}
+console.log('[PASS] 13. Post-series Hub calls repair broken players first (attributeGoals assists crash)');
+
 console.log('ALL WORLD EXPANSION TESTS PASSED!');
