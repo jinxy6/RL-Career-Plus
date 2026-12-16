@@ -717,6 +717,113 @@ function clearCareerNameFile(log, why) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Plain-Hub cleanup: our BakkesMod plugins stay in the plugins folder, so once Career+ closes we
+// take them out of plugins.cfg, switch the broadcast HUD off and give the Hub its own scorebug
+// back. Running the plain RL Career Hub (or uninstalling Career+) then shows the vanilla UI.
+// Everything is put back before Career+ launches the game again.
+// ---------------------------------------------------------------------------------------------
+const CP_BAKKES_PLUGINS = ['rlcareerplus', 'rlcareer_crowd'];
+
+function bakkesBaseDir() {
+  return path.join(process.env.APPDATA || '', 'bakkesmod', 'bakkesmod');
+}
+
+function cpPluginLineRe(name) {
+  return new RegExp('^\\s*plugin\\s+load\\s+' + name + '\\s*$', 'i');
+}
+
+// Re-adds our plugin load lines (only for plugins whose DLL is installed).
+function ensureCpPluginsInCfg(log) {
+  try {
+    const bm = bakkesBaseDir();
+    const cfgPath = path.join(bm, 'cfg', 'plugins.cfg');
+    if (!fs.existsSync(cfgPath)) return 0;
+    let txt = fs.readFileSync(cfgPath, 'utf8');
+    const lines = txt.split(/\r?\n/);
+    const eol = /\r\n/.test(txt) ? '\r\n' : '\n';
+    const added = [];
+    for (const name of CP_BAKKES_PLUGINS) {
+      if (!fs.existsSync(path.join(bm, 'plugins', name + '.dll'))) continue;
+      if (lines.some((l) => cpPluginLineRe(name).test(l))) continue;
+      txt += (txt === '' || txt.endsWith('\n') ? '' : eol) + 'plugin load ' + name + eol;
+      added.push(name);
+    }
+    if (added.length) {
+      fs.writeFileSync(cfgPath, txt, 'utf8');
+      if (log) log('BakkesMod plugins.cfg: load ' + added.join(', ') + ' again for Career+');
+    }
+    return added.length;
+  } catch (e) {
+    if (log) log('plugins.cfg restore skipped: ' + e.message);
+    return 0;
+  }
+}
+
+function restorePlainHubBakkes(log) {
+  const bm = bakkesBaseDir();
+  const done = [];
+  // 1. Stop auto-loading our plugins (DLLs stay; Career+ adds the lines back before its next launch)
+  try {
+    const cfgPath = path.join(bm, 'cfg', 'plugins.cfg');
+    if (fs.existsSync(cfgPath)) {
+      const txt = fs.readFileSync(cfgPath, 'utf8');
+      const eol = /\r\n/.test(txt) ? '\r\n' : '\n';
+      const lines = txt.split(/\r?\n/);
+      const kept = lines.filter((l) => !CP_BAKKES_PLUGINS.some((n) => cpPluginLineRe(n).test(l)));
+      if (kept.length !== lines.length) {
+        fs.writeFileSync(cfgPath, kept.join(eol), 'utf8');
+        done.push('plugins.cfg');
+      }
+    }
+  } catch (e) {
+    if (log) log('plugins.cfg cleanup skipped: ' + e.message);
+  }
+  // 2. Broadcast HUD and post-game board off (a still-running game stops drawing them too)
+  try {
+    const metaPath = path.join(bm, 'data', 'rlcareermode', 'cp_broadcast', 'meta.json');
+    if (fs.existsSync(metaPath)) {
+      let meta = {};
+      try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) || {}; } catch { }
+      if (meta.enabled !== false || meta.postGameEnabled !== false) {
+        meta.enabled = false;
+        meta.postGameEnabled = false;
+        meta.ver = Date.now();
+        fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+        done.push('broadcast HUD off');
+      }
+    }
+  } catch (e) {
+    if (log) log('broadcast meta cleanup skipped: ' + e.message);
+  }
+  // 3. Our plugin hides/moves the Hub's own score line during matches and BakkesMod saves that
+  try {
+    const cfgPath = path.join(bm, 'cfg', 'config.cfg');
+    if (fs.existsSync(cfgPath)) {
+      const txt = fs.readFileSync(cfgPath, 'utf8');
+      const next = txt
+        .replace(/^(\s*rlcareer_scorebug\s+)"0"/m, '$1"1"')
+        .replace(/^(\s*rlcareer_scorebug_y\s+)"-?\d+(?:\.\d+)?"/m, (m, a) => a + '"0"');
+      if (next !== txt) {
+        fs.writeFileSync(cfgPath, next, 'utf8');
+        done.push('Hub scorebug back on');
+      }
+    }
+  } catch (e) {
+    if (log) log('config.cfg cleanup skipped: ' + e.message);
+  }
+  // 4. No leftover career name for the plain Hub
+  clearCareerNameFile(null, 'quit');
+  if (log && done.length) log('plain Hub cleanup: ' + done.join(', '));
+  return done;
+}
+
+// Right before Career+ starts Rocket League: plugins back in plugins.cfg, no leftover name.
+function prepareBakkesForCpLaunch(log, why) {
+  ensureCpPluginsInCfg(log);
+  clearCareerNameFile(log, why);
+}
+
 function syncCareerNamePlugin(name, log) {
   try {
     const bm = path.join(process.env.APPDATA || '', 'bakkesmod', 'bakkesmod');
@@ -840,7 +947,9 @@ function installTitleHook(engine, log) {
   const { app, ipcMain } = require('electron');
   syncCareerNamePlugin('', log);
   if (app && typeof app.on === 'function') {
-    app.on('before-quit', () => syncCareerNamePlugin('', null));
+    // Closing Career+ leaves BakkesMod as the plain Hub expects it (no Career+ HUD in vanilla careers)
+    app.on('before-quit', () => restorePlainHubBakkes(log));
+    app.on('will-quit', () => restorePlainHubBakkes(null));
   }
   const getTitlesMod = () => findCachedModule(/engine[\\/]titles\.js$/);
   let titleCacheState = null;
@@ -1575,7 +1684,7 @@ function clearNameOnRlbotGameLaunch(opts, log) {
   if (!opts || typeof opts !== 'object' || typeof opts.onGameLaunch !== 'function' || opts.onGameLaunch.__cpNameClear) return opts;
   const origOnLaunch = opts.onGameLaunch;
   const onGameLaunch = function cpOnGameLaunch(...a) {
-    clearCareerNameFile(log, 'RLBot game launch');
+    prepareBakkesForCpLaunch(log, 'RLBot game launch');
     return origOnLaunch.apply(this, a);
   };
   onGameLaunch.__cpNameClear = true;
@@ -1602,7 +1711,7 @@ function wrapGameLaunch(gl, log) {
   const origVerbatim = gl.startGameVerbatim;
   if (typeof origVerbatim === 'function') {
     gl.startGameVerbatim = function cpStartGameVerbatim(exe, args, opts) {
-      clearCareerNameFile(log, 'game launch');
+      prepareBakkesForCpLaunch(log, 'game launch');
       const fixedArgs = ensureNoEacWhenSafe(sanitizeEpicCmd(args));
       if (log && fixedArgs !== args) log('epic cmdline sanitized (preserved flags after username)');
       return origVerbatim.call(this, exe, fixedArgs, opts);
@@ -1613,7 +1722,7 @@ function wrapGameLaunch(gl, log) {
       documents, expectedExe, openUri, isRunning, kill, spawnGame, sleep, current, timeoutMs = 120000, beforeOwnCopy = async () => { },
     }) {
       if (!current()) return null;
-      clearCareerNameFile(log, 'Epic launch');
+      prepareBakkesForCpLaunch(log, 'Epic launch');
       const logDir = path.join(documents, 'My Games', 'Rocket League', 'TAGame', 'Logs');
       const mainLog = path.join(logDir, 'Launch.log');
       const ensureClosed = async (why) => {
@@ -1850,4 +1959,4 @@ function attach(opts = {}) {
   }
 }
 
-module.exports = { attach, patchSnapshot, wrapEngine, wrapGameLaunch, applyChemistryRelayToMatchOpts, sanitizeEpicCmd, buildEarnedTitles, resolveUserTitle, safeGlowingTitleId, sanitizeMatchTitleLines, catchUpTraining, fillAutoSlots, loadItalianPack, registerItalianOnI18n };
+module.exports = { restorePlainHubBakkes, ensureCpPluginsInCfg, attach, patchSnapshot, wrapEngine, wrapGameLaunch, applyChemistryRelayToMatchOpts, sanitizeEpicCmd, buildEarnedTitles, resolveUserTitle, safeGlowingTitleId, sanitizeMatchTitleLines, catchUpTraining, fillAutoSlots, loadItalianPack, registerItalianOnI18n };

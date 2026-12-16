@@ -256,6 +256,43 @@ function makePlayerCareerEnv({ economy = 'real', rating = 72, wallet = 0 } = {})
   assert.strictEqual(hubOnLaunch, 1, "Hub's own onGameLaunch still runs");
   assert.strictEqual(fs.readFileSync(nameFile, 'utf8').trim(), '', 'name cleared when RLBot launches the game');
   assert.strictEqual(mockGl.startMatch({ spec: '{}', onGameLaunch: null }).onGameLaunch, null, 'no onGameLaunch is added when the Hub passes none');
+  // Closing Career+ leaves BakkesMod clean for the plain Hub; launching from Career+ puts it back
+  {
+    const { restorePlainHubBakkes } = require('./inproc');
+    const pj = require('path').join;
+    const bm = pj(fakeAppData, 'bakkesmod', 'bakkesmod');
+    fs.mkdirSync(pj(bm, 'cfg'), { recursive: true });
+    fs.mkdirSync(pj(bm, 'plugins'), { recursive: true });
+    fs.mkdirSync(pj(bm, 'data', 'rlcareermode', 'cp_broadcast'), { recursive: true });
+    fs.writeFileSync(pj(bm, 'plugins', 'rlcareerplus.dll'), 'x');
+    fs.writeFileSync(pj(bm, 'plugins', 'rlcareer_crowd.dll'), 'x');
+    const pluginsCfg = pj(bm, 'cfg', 'plugins.cfg');
+    const configCfg = pj(bm, 'cfg', 'config.cfg');
+    const metaPath = pj(bm, 'data', 'rlcareermode', 'cp_broadcast', 'meta.json');
+    fs.writeFileSync(pluginsCfg, 'plugin load rconplugin\r\nplugin load rlcareermode\r\nplugin load rlcareer_crowd\r\nplugin load rlcareerplus\r\n');
+    fs.writeFileSync(configCfg, 'cl_foo "1"\nrlcareer_scorebug "0" //The RLCS broadcast score line\nrlcareer_scorebug_scale "1" //Size\nrlcareer_scorebug_y "-14" //Move\n');
+    fs.writeFileSync(metaPath, JSON.stringify({ enabled: true, postGameEnabled: true, bestOf: 5 }));
+    fs.writeFileSync(nameFile, 'MyPlayer\n', 'utf8');
+    restorePlainHubBakkes(null);
+    const cfgAfter = fs.readFileSync(pluginsCfg, 'utf8');
+    assert.strictEqual(cfgAfter, 'plugin load rconplugin\r\nplugin load rlcareermode\r\n', 'only the Career+ plugin lines are removed (Hub plugin and line endings kept)');
+    const metaAfter = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    assert(metaAfter.enabled === false && metaAfter.postGameEnabled === false && metaAfter.bestOf === 5, 'broadcast HUD and post-game board switched off, other meta kept');
+    const confAfter = fs.readFileSync(configCfg, 'utf8');
+    assert(/^rlcareer_scorebug "1" \/\/The RLCS/m.test(confAfter), "Hub's own score line switched back on");
+    assert(/^rlcareer_scorebug_y "0" \/\/Move/m.test(confAfter) && /^rlcareer_scorebug_scale "1"/m.test(confAfter) && /^cl_foo "1"/m.test(confAfter), 'score line position reset, other cvars untouched');
+    assert.strictEqual(fs.readFileSync(nameFile, 'utf8').trim(), '', 'career name cleared on quit');
+    assert.deepStrictEqual(restorePlainHubBakkes(null), [], 'cleanup is idempotent');
+    mockGl.startGameVerbatim('RocketLeague.exe', '-nomovie');
+    const cfgRelaunch = fs.readFileSync(pluginsCfg, 'utf8');
+    assert(/^plugin load rlcareerplus\r$/m.test(cfgRelaunch) && /^plugin load rlcareer_crowd\r$/m.test(cfgRelaunch) && cfgRelaunch.startsWith('plugin load rconplugin\r\nplugin load rlcareermode\r\n'), 'Career+ launch loads its plugins again');
+    mockGl.startGameVerbatim('RocketLeague.exe', '-nomovie');
+    assert.strictEqual(fs.readFileSync(pluginsCfg, 'utf8'), cfgRelaunch, 'plugin lines are not added twice');
+    fs.unlinkSync(pj(bm, 'plugins', 'rlcareer_crowd.dll'));
+    restorePlainHubBakkes(null);
+    mockGl.startGameVerbatim('RocketLeague.exe', '-nomovie');
+    assert(!/rlcareer_crowd/.test(fs.readFileSync(pluginsCfg, 'utf8')), 'a plugin whose DLL is gone is not added back');
+  }
   process.env.APPDATA = realAppData;
   fs.rmSync(fakeAppData, { recursive: true, force: true });
   engine.applyUserResult(state, fx6m, { teamGoals: 3, oppGoals: 1 });
